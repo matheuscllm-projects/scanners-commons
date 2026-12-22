@@ -35,13 +35,13 @@ Termos rápidos (o operador é médico, não programador):
 
 | Scanner | Pasta local | Repo GitHub | Compra (loja) | Referência de preço | Chaves necessárias |
 |---|---|---|---|---|---|
-| **MYP** | `myp-arbitrage-scanner` | `matheus-tcg/myp-arbitrage-scanner` | MYP Cards (BR, R$) | **tcgcsv.com** (real) → pokemontcg.io → `.estat-tcg` (fallback) | `POKEMONTCG_API_KEY`, `FIRECRAWL_API_KEY` |
-| **CardTrader** | `card-trader-scanner` | `matheus-tcg/card-trader-scanner` | CardTrader (Europa, €/US$) | **pokemontcg.io** (+ validação per-blueprint) → fallback **tcgcsv.com** (sets sem preço, ex. `asc`) | `CT_JWT`, `POKEMONTCG_API_KEY` |
-| **Liga** | `liga-pokemon-scanner` | `matheus-tcg/liga-cards-scanner` | Liga Pokémon (BR, R$) | **pokemontcg.io** (usa `POKEMONTCG_API_KEY` se houver; **única fonte real implementada** no repo — sem preço → `n/d` honesto) | `POKEMONTCG_API_KEY` (CI mock/offline; coleta ao vivo é headful) |
-| **COMC** | `scanner-comc` | `matheus-tcg/scanner-comc` | COMC (US, US$) | **tcgcsv.com** (market→mid→low) | `FIRECRAWL_API_KEY` (usada por qualquer run no fetch-mode default `firecrawl`; só `--fetch-mode playwright` dispensa) |
-| **eBay** | `ebay-arbitrage-scanner` | `matheus-tcg/ebay-arbitrage-scanner` | eBay (US, US$) | **PriceCharting** (raw + graded) | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` |
-| **Selados** | `sealed-arbitrage-scanner` | `matheus-tcg/sealed-scanner` | Liga / OLX / Amazon BR / ML | **TCGplayer US** (selado) | `FIRECRAWL_API_KEY` |
-| **Selados PT-BR** | `ptbr-sealed-scanner` | `matheus-tcg/ptbr-sealed-scanner` (privado) | Liga Pokémon (produtos em **português**) | **eBay US menor BIN ativo, vendedor EUA** (classifica; TCGplayer não lista PT-BR) · gêmeo EN TCGplayer informativo · vendidos = só liquidez | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` |
+| **MYP** | `myp-arbitrage-scanner` | `matheuscllm-projects/myp-arbitrage-scanner` | MYP Cards (BR, R$) | **tcgcsv.com** (real) → pokemontcg.io → `.estat-tcg` (fallback) | `POKEMONTCG_API_KEY`, `FIRECRAWL_API_KEY` |
+| **CardTrader** | `card-trader-scanner` | `matheuscllm-projects/card-trader-scanner` | CardTrader (Europa, €/US$) | **tcgcsv.com** (padrão desde 2026-11-24, + validação per-blueprint) → 2ª fonte **pokemontcg.io** | `CT_JWT`, `POKEMONTCG_API_KEY` |
+| **Liga** | `liga-pokemon-scanner` | `matheuscllm-projects/liga-cards-scanner` | Liga Pokémon (BR, R$) | **pokemontcg.io** (usa `POKEMONTCG_API_KEY` se houver; **única fonte real implementada** no repo — sem preço → `n/d` honesto) | `POKEMONTCG_API_KEY` (CI mock/offline; coleta ao vivo é headful) |
+| **COMC** | `scanner-comc` | `matheuscllm-projects/scanner-comc` | COMC (US, US$) | **tcgcsv.com** (market→mid→low) | nenhuma (navegador próprio no PC, grátis) |
+| **eBay** | `ebay-arbitrage-scanner` | `matheuscllm-projects/ebay-arbitrage-scanner` | eBay (US, US$) | **PriceCharting** (raw + graded) | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`. ⚠️ Com `FIRECRAWL_API_KEY` no ambiente pode gastar crédito: ver [02](02-REFERENCIAS-E-FALLBACKS.md) |
+| **Selados** | `sealed-arbitrage-scanner` | `matheuscllm-projects/sealed-scanner` | Liga / OLX / Amazon BR / ML | **TCGplayer US** (selado) | nenhuma no padrão (Firecrawl e ScraperAPI são pagos e ficam desligados) |
+| **Selados PT-BR** | `ptbr-sealed-scanner` | `matheuscllm-projects/ptbr-sealed-scanner` (privado) | Liga Pokémon (produtos em **português**) | **eBay US menor BIN ativo, vendedor EUA** (classifica; TCGplayer não lista PT-BR) · gêmeo EN TCGplayer informativo · vendidos = só liquidez | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` |
 
 > A chave **`POKEMONTCG_API_KEY`** é a mesma pra todos (valor gerenciado nas variáveis de ambiente do Windows e nos secrets do GitHub — **o valor não é versionado**; ver [`03-CHAVES-API.md`](03-CHAVES-API.md) pra conferir/setar).
 
@@ -79,24 +79,41 @@ Tabela de cortes (todos sobre a **margem venda**; o valor e a unidade estão no 
 | Selados EN | 0.30 | fração (`min_total_margin_pct: 0.30`) |
 | Selados PT-BR | 0.30 | fração; compra = custo-base Liga × 1,35; referência estimada = EN × 0,50 |
 | eBay | 20 | inteiro (`min_gross_margin_percent: 20` no `config.yaml`), corte `>` estrito |
+| Integrado | 30 | aplica 30% sobre a venda a todas as fontes; a COMC é coletada com o corte dela (20) |
 
 > No CardTrader, `0.30` e `30` dão resultados absurdamente diferentes (`30` = 3000%, zero deals). eBay e Liga **não** têm flag `--threshold`: o limiar mora no `config.yaml`/constante do código.
 
-## Estado da migração (2026-11-24)
+## Estado da migração (2026-12-22): concluída
 
-Enquanto um repo estiver **PENDENTE**, a tabela dele ainda mostra a base antiga (compra).
+Todos os scanners calculam a margem sobre a venda na branch principal. Os **cortes continuam diferentes** (tabela acima): COMC e eBay em 20, os demais em 30. Relatórios anteriores à data de cada linha não são comparáveis.
 
 | Repo / scanner | Estado | Observação |
 |---|---|---|
-| CardTrader Pokémon | ✅ JÁ na main | margem sobre a venda + ROI separado (PR #75) |
-| CardTrader One Piece / Dragon Ball | ✅ JÁ na main | (PR #76) |
-| MYP Pokémon / DBZ / OP | ✅ JÁ na main | (PR #107) |
-| Liga | ✅ JÁ na main | (PR #59) |
-| eBay | ✅ JÁ na main | (PR #70) |
-| COMC | ✅ JÁ calcula sobre a venda | PENDENTE só renomear colunas (depende do PR #41) |
-| Selados PT-BR | ⏳ PENDENTE | PR #14 aberto; aguarda scan real com login no eBay |
-| integrated-scanner | ⏳ PENDENTE | PR #38 aberto; em validação |
-| Selados EN | ⏳ PENDENTE | ainda base compra; depende do PR #93 |
+| CardTrader Pokémon | ✅ na main | margem sobre a venda + ROI separado (PR #75) |
+| CardTrader One Piece / Dragon Ball | ✅ na main | (PR #76) |
+| MYP Pokémon / DBZ / OP | ✅ na main | (PR #107) |
+| Liga | ✅ na main | (PR #59) |
+| eBay | ✅ na main desde 2026-12-22 | (PR #3). O PR #70 tinha se perdido na mudança de organização, e até essa data a main calculava sobre a compra |
+| COMC | ✅ na main | colunas renomeadas em 2026-12-22 (PR #46) |
+| Selados PT-BR | ✅ na main | (PR #14; revisão no PR #18) |
+| integrated-scanner | ✅ na main | (PR #38; revisão no PR #43) |
+| Selados EN | ✅ na main desde 2026-12-22 | (PR #98). Teto de plausibilidade: 0,6667 sobre a venda (= ROI de 200%, o mesmo ponto de antes) |
+
+## Coleta incompleta: onde cada scanner avisa (desde 2026-12-22)
+
+Antes, várias falhas de leitura pareciam "0 ofertas". Agora leia o aviso antes de concluir que não há negócio:
+
+| Scanner | Onde aparece |
+|---|---|
+| MYP | faixa no topo da entrega e `<xlsx>.status.json` |
+| Liga | topo da tabela: cartas não lidas, idade da coleta, câmbio fixo |
+| CardTrader | cabeçalho da entrega ("NÃO avaliados") e código 23; motivo na linha em REVISAR |
+| COMC | funil e cobertura; set bloqueado ou com caminho não confirmado não vira "vazio" |
+| eBay | funil e "RUN ABORTADO", com código 1 |
+| Selados EN / PT-BR | topo da entrega: coleta incompleta, câmbio de reserva |
+| Integrado | fonte marcada como `parcial`, com o motivo |
+
+Nada disso foi conferido em site real: a revisão de 2026-12-22 rodou só com testes locais.
 
 ## Códigos de saída do scanner CardTrader
 
@@ -104,11 +121,11 @@ Enquanto um repo estiver **PENDENTE**, a tabela dele ainda mostra a base antiga 
 |---|---|
 | 0 | ok |
 | 1 | erro fatal |
-| 2 | argumentos inválidos ou run-guard (nada gravado) |
+| 2 | argumentos inválidos, run-guard ou nenhum dos `--sets` pedidos existe (nada gravado) |
 | 20 | validação de preço parcial |
 | 21 | nenhum preço de checkout validado |
 | 22 | API de validação falhou em todos |
-| 23 | scan concluído com set(s) em falha operacional |
+| 23 | scan concluído com set(s) em falha operacional ou com parte dos `--sets` inexistente |
 | 96 | postprocess falhou (launchers) |
 | 130 | interrompido |
 

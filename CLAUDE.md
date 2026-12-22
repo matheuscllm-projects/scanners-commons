@@ -63,7 +63,7 @@ se roda scan nenhum; roda-se documentação e o tooling compartilhado.
 
 Dois scanners têm nome de pasta local (PC do operador) diferente do repo no GitHub:
 
-| Pasta local (PC) | Repo GitHub (`matheuscllm-lgtm/…`) |
+| Pasta local (PC) | Repo GitHub (`matheuscllm-projects/…`) |
 |---|---|
 | `liga-pokemon-scanner` | `liga-cards-scanner` |
 | `sealed-arbitrage-scanner` | `sealed-scanner` |

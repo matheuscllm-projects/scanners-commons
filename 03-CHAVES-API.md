@@ -13,7 +13,7 @@ Conferidas presentes em 2026-06-22:
 | Variável | Pra que serve | Usada por |
 |---|---|---|
 | `POKEMONTCG_API_KEY` | preço de referência pokemontcg.io | MYP, CardTrader, Liga (lê quando presente, PR #30), local |
-| `FIRECRAWL_API_KEY` | scrape robusto (fura WAF, etc.) | MYP (drift), COMC (nuvem), Selados |
+| `FIRECRAWL_API_KEY` | serviço **pago** por página | eBay (gasta sozinho se o PriceCharting recusar acesso); CardTrader só com `--pc-firecrawl N`; MYP só em `drift_check.py`; Selados só se o modo for trocado |
 | `OPENAI_API_KEY` | ASI-Evolve / experimentos de LLM | ferramentas auxiliares |
 | `EBAY_CLIENT_ID` | login na eBay Browse API | eBay |
 | `EBAY_CLIENT_SECRET` | senha da eBay Browse API | eBay |
@@ -36,9 +36,9 @@ Gravados em **Actions E Codespaces** (`--app actions` e `--app codespaces`), tod
 | `myp-arbitrage-scanner` | `POKEMONTCG_API_KEY`, `FIRECRAWL_API_KEY` | Pokémon resetado limpo (sem BOM) em 22/06 |
 | `card-trader-scanner` | `CT_JWT`, `POKEMONTCG_API_KEY` | Pokémon resetado limpo (sem BOM) em 22/06 |
 | `liga-cards-scanner` | `POKEMONTCG_API_KEY` | CI roda mock/offline, mas a key sobe o limite quando a coleta usa pokemontcg.io |
-| `scanner-comc` | *(nenhum)* | scan na nuvem está dormente; se ligar, precisa `FIRECRAWL_API_KEY` |
+| `scanner-comc` | *(nenhum)* | só testes na nuvem; o scan roda no PC |
 | `ebay-arbitrage-scanner` | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `EBAY_DEV_ID`, `EBAY_ENV`, `EBAY_MARKETPLACE_ID`, `EBAY_SCOPE` | gravadas 24/06; CI é offline (não precisa), mas ficam disponíveis p/ Codespaces e runs na nuvem |
-| `sealed-scanner` | *(nenhum)* | roda local headful; `FIRECRAWL_API_KEY` vem do PC |
+| `sealed-scanner` | *(nenhum)* | roda local headful; não precisa de chave no padrão |
 
 Outros repos da frota com `POKEMONTCG_API_KEY` (não são os 6 scanners de cima, mas usam a key): `pokemon-longterm-outlook`, `integrated-scanner`. Os repos da ASI (`asi-evolve`, `asi-main`, `github.com-GAIR-NLP-ASI-Evolve`) têm **só** `OPENAI_API_KEY` (chave OpenAI direta `sk-proj-…`, gerada no platform.openai.com em 24/06; usa o endpoint padrão `api.openai.com/v1` — **sem** `OPENAI_BASE_URL`). O antigo `ASI_EVOLVE_API_KEY` (chave estilo roteador `key_…`) foi removido — não era chave OpenAI.
 
@@ -46,10 +46,10 @@ Outros repos da frota com `POKEMONTCG_API_KEY` (não são os 6 scanners de cima,
 
 Listar/setar secret (sem BOM — ver erro nº1 em [`01-ERROS-COMUNS.md`](01-ERROS-COMUNS.md)):
 ```bash
-gh secret list --repo matheuscllm-lgtm/<repo>                       # Actions
-gh secret list --repo matheuscllm-lgtm/<repo> --app codespaces      # Codespaces
-printf '%s' 'A_CHAVE' | gh secret set NOME --repo matheuscllm-lgtm/<repo>                 # Actions
-printf '%s' 'A_CHAVE' | gh secret set NOME --repo matheuscllm-lgtm/<repo> --app codespaces
+gh secret list --repo matheuscllm-projects/<repo>                       # Actions
+gh secret list --repo matheuscllm-projects/<repo> --app codespaces      # Codespaces
+printf '%s' 'A_CHAVE' | gh secret set NOME --repo matheuscllm-projects/<repo>                 # Actions
+printf '%s' 'A_CHAVE' | gh secret set NOME --repo matheuscllm-projects/<repo> --app codespaces
 ```
 
 ---
