@@ -53,6 +53,7 @@ se roda scan nenhum; roda-se documentação e o tooling compartilhado.
 | `05-MODELO-ENTREGA.md` | o formato padrão da tabela de entrega (estilo MYP) |
 | `07-PLUGINS-CLAUDE-CODE.md` | setup global do Claude Code (plugins × skills × proxies), o que vale no Cowork, script `tooling/setup_claude_plugins.ps1` |
 | `08-ESTILO-RESPOSTA.md` | **estilo de resposta da frota**: conciso, teto de 200 palavras, estrutura Objetivo → O que foi feito → Dependências; o que fica fora do teto (tabela de entrega verbatim, comandos, prova de teste) |
+| `docs/registros/` | registros datados do que foi feito na frota e o texto de atualização do PC (`colar-no-claude-do-pc.md`) |
 | `HANDOFF-DOUBLEHOLO.md` | handoff da integração DoubleHolo (status: concluído 2026-06-28) |
 | `HANDOFF-ONEPIECE-SCANNER.md` | handoff do scanner One Piece CT→TCGplayer (status: concluído 2026-07-18 — `op_scanner.py` mergeado no card-trader-scanner #58) |
 | `HANDOFF-CARDTRADER-FONTE-PRECO.md` | handoff da instabilidade da pokemontcg.io no CardTrader scanner + proposta `--provider tcgcsv` (status: ABERTO 2026-08-22 — decisão de caminho com o operador) |
