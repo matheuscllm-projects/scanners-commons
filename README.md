@@ -35,13 +35,13 @@ Termos rápidos (o operador é médico, não programador):
 
 | Scanner | Pasta local | Repo GitHub | Compra (loja) | Referência de preço | Chaves necessárias |
 |---|---|---|---|---|---|
-| **MYP** | `myp-arbitrage-scanner` | `matheuscllm-projects/myp-arbitrage-scanner` | MYP Cards (BR, R$) | **tcgcsv.com** (real) → pokemontcg.io → `.estat-tcg` (fallback) | `POKEMONTCG_API_KEY`, `FIRECRAWL_API_KEY` |
+| **MYP** | `myp-arbitrage-scanner` | `matheuscllm-projects/myp-arbitrage-scanner` | MYP Cards (BR, R$) | **tcgcsv.com** (real) → pokemontcg.io → `.estat-tcg` (fallback) | `POKEMONTCG_API_KEY` |
 | **CardTrader** | `card-trader-scanner` | `matheuscllm-projects/card-trader-scanner` | CardTrader (Europa, €/US$) | **tcgcsv.com** (padrão desde 2026-11-24, + validação per-blueprint) → 2ª fonte **pokemontcg.io** | `CT_JWT`, `POKEMONTCG_API_KEY` |
-| **Liga** | `liga-pokemon-scanner` | `matheuscllm-projects/liga-cards-scanner` | Liga Pokémon (BR, R$) | **pokemontcg.io** (usa `POKEMONTCG_API_KEY` se houver; **única fonte real implementada** no repo — sem preço → `n/d` honesto) | `POKEMONTCG_API_KEY` (CI mock/offline; coleta ao vivo é headful) |
+| **Liga** | `liga-pokemon-scanner` | `matheuscllm-projects/liga-cards-scanner` | Liga Pokémon (BR, R$) | **tcgcsv.com**, na versão da carta (padrão ao vivo desde 2026-12-22) → **pokemontcg.io** de reserva, por coleção; sem preço → `n/d` | nenhuma obrigatória (`POKEMONTCG_API_KEY` só aumenta o limite da reserva) |
 | **COMC** | `scanner-comc` | `matheuscllm-projects/scanner-comc` | COMC (US, US$) | **tcgcsv.com** (market→mid→low) | nenhuma (navegador próprio no PC, grátis) |
-| **eBay** | `ebay-arbitrage-scanner` | `matheuscllm-projects/ebay-arbitrage-scanner` | eBay (US, US$) | **PriceCharting** (raw + graded) | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`. ⚠️ Com `FIRECRAWL_API_KEY` no ambiente pode gastar crédito: ver [02](02-REFERENCIAS-E-FALLBACKS.md) |
-| **Selados** | `sealed-arbitrage-scanner` | `matheuscllm-projects/sealed-scanner` | Liga / OLX / Amazon BR / ML | **TCGplayer US** (selado) | nenhuma no padrão (Firecrawl e ScraperAPI são pagos e ficam desligados) |
-| **Selados PT-BR** | `ptbr-sealed-scanner` | `matheuscllm-projects/ptbr-sealed-scanner` (privado) | Liga Pokémon (produtos em **português**) | **eBay US menor BIN ativo, vendedor EUA** (classifica; TCGplayer não lista PT-BR) · gêmeo EN TCGplayer informativo · vendidos = só liquidez | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` |
+| **eBay** | `ebay-arbitrage-scanner` | `matheuscllm-projects/ebay-arbitrage-scanner` (privado) | eBay (US, US$) | **PriceCharting** (vendas de carta graduada), por páginas salvas à mão: ver [02](02-REFERENCIAS-E-FALLBACKS.md) | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` |
+| **Selados** | `sealed-arbitrage-scanner` | `matheuscllm-projects/sealed-scanner` | Liga / OLX / Amazon BR / ML | **vendas realizadas no eBay US** (mediana de 90 dias, classifica) · **TCGplayer US** só informa · One Piece classifica pelo TCGplayer | nenhuma no padrão (`EBAY_CLIENT_ID`/`SECRET` só para o menor anúncio ativo; Firecrawl e ScraperAPI são pagos e ficam desligados) |
+| **Selados PT-BR** | `ptbr-sealed-scanner` | `matheuscllm-projects/ptbr-sealed-scanner` (privado) | Liga Pokémon (produtos em **português**) | **estimativa pelo produto em inglês** (TCGplayer × 0,50, classifica) · venda real só classifica produto sem par em inglês · menor anúncio ativo só informa | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` |
 
 > A chave **`POKEMONTCG_API_KEY`** é a mesma pra todos (valor gerenciado nas variáveis de ambiente do Windows e nos secrets do GitHub — **o valor não é versionado**; ver [`03-CHAVES-API.md`](03-CHAVES-API.md) pra conferir/setar).
 
@@ -59,7 +59,7 @@ Termos rápidos (o operador é médico, não programador):
      - compra 100 / ref 80 → margem −25,0%, ROI −20,0% → não passa;
      - compra ou ref ≤ 0 → sem margem.
    - Estado da migração: ver a seção **"Estado da migração"** abaixo. Relatórios antigos (base compra) e novos (base venda) **não são comparáveis**.
-   - Piso de relevância: **R$50** (~US$10) — **só para cartas avulsas (singles)**; produtos **selados não têm piso** (decisão do operador, 2026-06-27: lá o único critério é a margem ≥30%).
+   - Piso de relevância: **R$50** (~US$10) — **só para cartas avulsas (singles)**; produtos **selados não têm piso** (decisão do operador, 2026-06-27: lá o único critério é a margem ≥30%). No CardTrader o mínimo de US$10 olha o **valor de mercado** da carta, não o preço de compra (operador, 2026-12-22).
 2. **Só Near Mint (NM).** Condição lida de célula dedicada, match EXATO `== "NM"` — nunca "contém NM" (isso já vazou SP no passado).
 3. **Nunca inventar preço.** Se a fonte falha, marca como fallback/erro e segue — jamais fabrica um número.
 4. **Entrega = tabela markdown no chat.** Nunca arquivo XLSX por padrão (só se você pedir). Gerada pela ferramenta do repo, nunca montada à mão. Ver [`05-MODELO-ENTREGA.md`](05-MODELO-ENTREGA.md).
@@ -108,12 +108,32 @@ Antes, várias falhas de leitura pareciam "0 ofertas". Agora leia o aviso antes 
 | MYP | faixa no topo da entrega e `<xlsx>.status.json` |
 | Liga | topo da tabela: cartas não lidas, idade da coleta, câmbio fixo |
 | CardTrader | cabeçalho da entrega ("NÃO avaliados") e código 23; motivo na linha em REVISAR |
-| COMC | funil e cobertura; set bloqueado ou com caminho não confirmado não vira "vazio" |
-| eBay | funil e "RUN ABORTADO", com código 1 |
+| COMC | funil e cobertura; set bloqueado ou com caminho não confirmado não vira "vazio"; `FALTARAM PREÇOS` quando falta página salva |
+| eBay | `NÃO CONSEGUI OS PREÇOS` ou `FALTARAM PREÇOS` no topo, com código 1 |
 | Selados EN / PT-BR | topo da entrega: coleta incompleta, câmbio de reserva |
 | Integrado | fonte marcada como `parcial`, com o motivo |
 
-Nada disso foi conferido em site real: a revisão de 2026-12-22 rodou só com testes locais.
+## Sinais contra oferta falsa (desde 2026-12-22)
+
+Nenhum destes sinais muda a margem ou o corte: eles tiram a linha dos aprovados e mostram o motivo.
+
+| Scanner | Quando pede conferência |
+|---|---|
+| MYP | oferta abaixo de 50% da referência, ou referência a mais de 2× do menor anúncio do TCGplayer → tabela "preço a validar" |
+| CardTrader | menor anúncio do TCGplayer igual ou abaixo do preço de compra, ou acima do dobro do mercado → coluna `Alerta Menor Anúncio`, REVISAR |
+| COMC | mercado acima de 1,4× o preço médio dos anúncios, ou de 2× o menor (em set até 2019 o segundo só avisa) → MATCH_REVIEW |
+| Liga | versão anunciada não bate com o preço, ou versão sem preço → "validar" |
+| Selados EN | meia caixa, relacrado e réplica → RED; pré-venda, caixa amassada, case, kit e lote → YELLOW. GREEN exige 5 vendas avulsas no eBay em 90 dias |
+| Selados PT-BR | meia caixa, relacrado, réplica e caixa amassada não entram |
+| Integrado | tudo o que a fonte mandou conferir vai para "Validar manualmente" |
+
+Os limites 1,4× e 2× da COMC ainda não foram medidos numa busca real.
+
+## Coleção nova fora da lista
+
+CardTrader, Liga, Selados EN e Integrado avisam na entrega quando sai uma coleção que ainda não está na lista deles. MYP, COMC, eBay e Selados PT-BR não têm esse aviso. O Integrado traz todas as raridades; `--chase-only` volta ao filtro das mais procuradas.
+
+Nada disso foi conferido em site real: as mudanças de 2026-12-22 rodaram só com testes locais.
 
 ## Códigos de saída do scanner CardTrader
 

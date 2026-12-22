@@ -13,7 +13,7 @@ Conferidas presentes em 2026-06-22:
 | Variável | Pra que serve | Usada por |
 |---|---|---|
 | `POKEMONTCG_API_KEY` | preço de referência pokemontcg.io | MYP, CardTrader, Liga (lê quando presente, PR #30), local |
-| `FIRECRAWL_API_KEY` | serviço **pago** por página | eBay (gasta sozinho se o PriceCharting recusar acesso); CardTrader só com `--pc-firecrawl N`; MYP só em `drift_check.py`; Selados só se o modo for trocado |
+| `FIRECRAWL_API_KEY` | serviço **pago** por página | desligado em todos por padrão. eBay só com `--firecrawl-pago`; CardTrader só com `--pc-firecrawl N`; MYP só em `drift_check.py`; Selados só se o modo for trocado |
 | `OPENAI_API_KEY` | ASI-Evolve / experimentos de LLM | ferramentas auxiliares |
 | `EBAY_CLIENT_ID` | login na eBay Browse API | eBay |
 | `EBAY_CLIENT_SECRET` | senha da eBay Browse API | eBay |
