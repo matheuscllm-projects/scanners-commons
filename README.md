@@ -28,6 +28,8 @@ Termos rápidos (o operador é médico, não programador):
 | [`05-MODELO-ENTREGA.md`](05-MODELO-ENTREGA.md) | O formato padrão da tabela de entrega (estilo MYP) |
 | [`07-PLUGINS-CLAUDE-CODE.md`](07-PLUGINS-CLAUDE-CODE.md) | Plugins, skills e proxies do Claude Code: o que vale em todos os repos e no Cowork, os 5 do reel, script `tooling/setup_claude_plugins.ps1` |
 | [`08-ESTILO-RESPOSTA.md`](08-ESTILO-RESPOSTA.md) | **Estilo de resposta da frota**: conciso, teto de 200 palavras, estrutura Objetivo → O que foi feito → Dependências (e o que fica fora do teto) |
+| [`docs/registros/2026-12-22-revisao-dos-scanners.md`](docs/registros/2026-12-22-revisao-dos-scanners.md) | **Registro de 22/12/2026**: o que mudou em cada scanner, o que falta testar e o que está pendente |
+| [`docs/registros/colar-no-claude-do-pc.md`](docs/registros/colar-no-claude-do-pc.md) | Texto pronto para atualizar e testar os scanners do PC |
 
 ---
 
