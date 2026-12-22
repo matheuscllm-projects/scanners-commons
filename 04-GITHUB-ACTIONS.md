@@ -2,9 +2,9 @@
 
 GitHub Actions = robôs que rodam na nuvem. Dois tipos aqui: **`tests`/`CI`** (rodam os testes a cada mudança, pra avisar se quebrou) e **scans** (rodam o scanner de fato).
 
-> ✅ **Todos os 6 repos são PÚBLICOS desde 2026-06-19** → Actions **grátis** (repo público não consome cota). **Exceção (2026-10-17): `ptbr-sealed-scanner` é PRIVADO** — o `tests` dele consome os 2.000 min/mês grátis da conta (suite pequena, ~1 min/run); se faltar cota, rode `python -m pytest -q` local. O bloqueio antigo por billing (que aparecia como "falha" fantasma) não deve mais ocorrer. Ver erro nº3 em [`01-ERROS-COMUNS.md`](01-ERROS-COMUNS.md).
+> ✅ **Todos os 6 repos são PÚBLICOS desde 2026-06-19** → Actions **grátis** (repo público não consome cota). **Exceções: `ptbr-sealed-scanner` (2026-10-17) e `ebay-arbitrage-scanner` são PRIVADOS** — o `tests` deles consome os 2.000 min/mês grátis da conta (suite pequena, ~1 min/run); se faltar cota, rode `python -m pytest -q` local. O bloqueio antigo por billing (que aparecia como "falha" fantasma) não deve mais ocorrer. Ver erro nº3 em [`01-ERROS-COMUNS.md`](01-ERROS-COMUNS.md).
 >
-> Os scans rodam por **disparo manual** (`workflow_dispatch`) — os crons automáticos foram removidos pra controlar custo/ruído. Disparar pela aba **Actions** do GitHub, ou: `gh workflow run <arquivo>.yml --repo matheuscllm-lgtm/<repo>`.
+> Os scans rodam por **disparo manual** (`workflow_dispatch`) — os crons automáticos foram removidos pra controlar custo/ruído. Disparar pela aba **Actions** do GitHub, ou: `gh workflow run <arquivo>.yml --repo matheuscllm-projects/<repo>`.
 
 ---
 
@@ -30,16 +30,14 @@ GitHub Actions = robôs que rodam na nuvem. Dois tipos aqui: **`tests`/`CI`** (r
 | Workflow | Tipo | Quando |
 |---|---|---|
 | `CI` | testes + smoke mock | push/PR |
-| `tests` | testes | push/PR |
-- Sem secrets (roda mock/offline). A coleta ao vivo (navegador headful) é **só local** — não dá pra rodar na nuvem. `CI` e `tests` são quase redundantes (ambos `pytest`); consolidar é opcional.
+- Sem secrets (roda mock/offline). A coleta ao vivo (navegador headful) é **só local** — não dá pra rodar na nuvem.
 
 ## COMC — `scanner-comc`
 | Workflow | Tipo | Quando |
 |---|---|---|
 | `tests` | testes | push/PR |
-| COMC Scan | scan | manual — **dormente** |
 | Dependency Graph | infra | automático |
-- O scan na nuvem precisa do secret `FIRECRAWL_API_KEY` (não setado) — está dormente **de propósito**: o COMC roda local (headful, grátis). Só ligar se quiser scan na nuvem.
+- Só testes. O scan roda no PC (navegador com janela, grátis).
 
 ## eBay — `ebay-arbitrage-scanner`
 | Workflow | Tipo | Quando |
@@ -57,9 +55,9 @@ GitHub Actions = robôs que rodam na nuvem. Dois tipos aqui: **`tests`/`CI`** (r
 
 ## Como conferir o estado (qualquer repo)
 ```bash
-gh workflow list --repo matheuscllm-lgtm/<repo>          # workflows ativos
-gh run list --repo matheuscllm-lgtm/<repo> --limit 6     # últimas execuções + resultado
-gh run view <run-id> --repo matheuscllm-lgtm/<repo> --log-failed   # ver por que falhou
+gh workflow list --repo matheuscllm-projects/<repo>          # workflows ativos
+gh run list --repo matheuscllm-projects/<repo> --limit 6     # últimas execuções + resultado
+gh run view <run-id> --repo matheuscllm-projects/<repo> --log-failed   # ver por que falhou
 ```
 Se um run aparecer "failure", confira **primeiro** se a mensagem é de billing (conta) e não de código — ver erro nº3.
 

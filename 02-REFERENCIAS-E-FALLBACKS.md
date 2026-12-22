@@ -17,7 +17,9 @@
 
 ## CardTrader — `card-trader-scanner`
 - **Compra:** listings no CardTrader (Europa; preço em € convertido, e US$).
-- **Referência:** **`pokemontcg.io`** (`POKEMONTCG_API_KEY`), preço *per-expansion* cru **validado per-blueprint** (a versão exata da carta).
+- **Atualização (vale sobre os itens abaixo):** desde 2026-11-24 a fonte padrão é **`tcgcsv.com`** (`--provider tcgcsv`) e a `pokemontcg.io` é a 2ª, só para preço que falta. O nome da oferta precisa bater com o da referência; se não bate, vai para "Sem Ref Compatível" (2026-12-22).
+- **PriceCharting é opcional** (`--pc-refs N`, padrão 0). Se ele recusar acesso, só paga com `--pc-firecrawl N` (padrão 0 = nunca gasta).
+- **Com `--provider pokemontcg`:** **`pokemontcg.io`** (`POKEMONTCG_API_KEY`), preço *per-expansion* cru **validado per-blueprint** (a versão exata da carta).
 - **Fallback (v2.23):** **`tcgcsv.com`** — entra SÓ quando a pokemontcg.io não dá NENHUM preço no set inteiro (`set_tcg_hits == 0`), exatamente o caso de sets que ela lista mas não precifica (ex.: `asc`/Ascended Heroes, que sem isso cairia na skip-list e ficaria invisível). Resolução de set é *unique-match-only* (abbr exata; ambíguo → pula o fallback). O preço por carta reusa a MESMA escada de seleção de variante (`select_tcgplayer_variant_price`), **não** colapsa pro subtype mais barato. A fonte é rotulada (`price_source` / coluna `Fonte Preço`). Desliga com `--no-tcgcsv-fallback`. `JustTCG`/`TCGplayer` continuam sendo **stubs** (não implementados). Sem PriceCharting.
 - **Plano B real = validação:** o guard contra falso positivo continua sendo o `validate_per_blueprint` (casa NM + variante exata) — o tcgcsv preenche cobertura, não substitui a validação.
 - **Guardas anti-inflação:** `_rarity_is_holo` (variante), filtro Trainer/Galarian Gallery **em scan time** (regex `^(?:TG|GG)\d+` — antes só TG##), cache versionado (`PRICE_LOGIC_VERSION`).
@@ -34,20 +36,22 @@
 - **Referência:** **`tcgcsv.com`** (primário; campo de preço `market` → `mid` → `low`, rastreado em `price_field`).
 - **Fallback (TCGdex):** se o tcgcsv cair (erro) ou vier vazio num set, o scanner degrada pro **TCGdex** (`tcgdex_client.py`) — que serve o **MESMO `marketPrice` do TCGplayer**, casado pelo MESMO `productId` (não é preço inventado nem estimativa; é outro espelho da mesma fonte). É fallback de emergência (1 request/carta → lento); liga sozinho só na falha do tcgcsv, por set; desliga com `TCGDEX_FALLBACK=0`. Se nenhuma das duas fontes precificar o set, o set é pulado (nunca inventa).
 - **Honestidade no chat:** a tabela marca `· preço:<campo>` nas linhas apoiadas em `mid`/`low` (fallback dentro do tcgcsv) — uma linha de fallback fica visualmente diferente de uma apoiada em `market` real. Linhas `market` ficam limpas.
-- Não usa pokemontcg.io nem PriceCharting.
+- Não usa pokemontcg.io. **PriceCharting:** é a única referência de carta graduada (slab), de carta solta LP e do modo `--grading`; na carta solta NM serve só de conferência e de link. Nunca usa rota paga.
 
 ## eBay — `ebay-arbitrage-scanner`
 - **Compra:** anúncios no eBay (US, US$) via **eBay Browse API** (grátis).
 - **Referência:** **PriceCharting** (scrape público, cache de 24h) — valor justo por raw NM e por nota (graded: PSA 10/9/8…).
-- **Fallback:** **nenhum** — se uma nota não tem preço no PriceCharting, o anúncio é **descartado** (não inventa). Não usa tcgcsv/pokemontcg.io (modelo estruturalmente diferente: raw+graded vs PriceCharting).
+- **Fallback de preço:** **nenhum** — se uma nota não tem preço no PriceCharting, o anúncio é **descartado** (não inventa).
+- **⚠️ Rota paga:** se o PriceCharting responder 403 e `FIRECRAWL_API_KEY` estiver no ambiente, `src/cf_fallback.py` gasta 1 crédito Firecrawl por página, sem pedir. Para garantir gasto zero, rode sem essa variável (PowerShell, só naquela janela: `$env:FIRECRAWL_API_KEY=''`). Sem ela, o scan termina como abortado, sem inventar preço.
+- Não usa tcgcsv/pokemontcg.io (modelo estruturalmente diferente: raw+graded vs PriceCharting).
 - **Guarda de honestidade:** "referência desalinhada" — comparando o valor justo com a mediana de ≥3 anúncios eBay limpos da mesma nota: se o justo for >1,5× a mediana, marca **REVISAR** (referência possivelmente inflada); se for <0,6×, adiciona flag (referência possivelmente defasada pra baixo).
 - **Gotchas do PriceCharting (2026-09-12; valem também para COMC e outlook, que leem a mesma página):** (1) a **busca** (`search-products`) não resolve muitos slugs — use a URL direta da carta (`pc_url` da watchlist do eBay). (2) `VGPC.chart_data` (série mensal por grau, em centavos) é **preenchida para trás** com o primeiro valor em produto lançado depois de ago/2021 — ignore pontos anteriores ao lançamento. (3) A linha `sales_volume` usa `data-show-tab="completed-auctions-<grau>"` com hífen (`box-only`, `manual-only`): regex precisa de `[a-z-]+`. (4) Série PSA 10 de vintage tem ~1 venda/mês: ponto isolado pode ser outlier. (5) A regra do eBay PSA de **idioma explícito no título da venda** (nunca presumido) descarta a **maioria** das vendas PSA 10 da página — no piloto de 2026-09-12 o grupo WotC ficou com 0 candidatas por isso. É política de honestidade, não bug; só o operador muda.
 
 ## Selados — `sealed-scanner` (pasta local no PC: `sealed-arbitrage-scanner`)
 - **Compra:** Liga / OLX / Amazon BR / Mercado Livre (produtos selados, R$).
 - **Referência:** **TCGplayer US** (preço Market do selado, obtido via espelho `tcgcsv.com`).
-- **Fallback / rotas:** OLX tem WAF Cloudflare → modo `firecrawl` (`config.olx.mode`, default `urllib`); guards FP-safe de referência US; gate de condição selado/usado.
-- **Chave:** `FIRECRAWL_API_KEY`.
+- **Rotas no padrão, todas grátis:** Liga `local`, OLX `urllib`, Mercado Livre `browser`; Amazon fica fora do padrão. Os modos `firecrawl` e `scraperapi` são pagos e só entram se alguém mudar o `config.yaml` ou definir `OLX_MODE`/`MERCADOLIVRE_MODE`.
+- Guards FP-safe de referência US; gate de condição selado/usado.
 
 ---
 
@@ -56,8 +60,20 @@
 | Scanner | Fonte real principal | Fallback / 2ª fonte | Não-inventa-preço? |
 |---|---|---|---|
 | MYP | tcgcsv.com | pokemontcg.io → `.estat-tcg` (rotulado) | ✅ |
-| CardTrader | pokemontcg.io (validação per-blueprint) | tcgcsv.com (só em set 0-cobertura; mesma seleção de variante) | ✅ |
+| CardTrader | tcgcsv.com (validação per-blueprint) | pokemontcg.io (só para preço que falta) | ✅ |
 | Liga | pokemontcg.io (usa a key se houver) | — (sem fallback implementado; sem preço → `n/d`) | ✅ |
 | COMC | tcgcsv.com (market→mid→low) | TCGdex (mesmo marketPrice TCGplayer, por set, na falha) | ✅ |
-| eBay | PriceCharting | — (descarta se faltar) | ✅ |
-| Selados | TCGplayer US (via tcgcsv.com) | Firecrawl (OLX/WAF) | ✅ |
+| eBay | PriceCharting | — (descarta se faltar; rota paga se houver chave, ver acima) | ✅ |
+| Selados | TCGplayer US (via tcgcsv.com) | — | ✅ |
+
+## Se o PriceCharting recusar acesso
+
+As notas do scanner do eBay registram recusa a acesso automático (403) desde 2026-10-06. Pelo código:
+
+| Scanner | O que acontece |
+|---|---|
+| eBay | depende dele por inteiro: sem ele não sai candidato, e o run termina abortado |
+| COMC | carta solta NM segue normal; slabs, LP e `--grading` ficam sem avaliação, contados no funil |
+| CardTrader | segue normal; só as colunas opcionais de `--pc-refs` ficam vazias, com o motivo |
+| MYP, Liga, Selados EN e PT-BR | não usam |
+| Integrado | não consulta; recebe só carta solta NM da COMC |
