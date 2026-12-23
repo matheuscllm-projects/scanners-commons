@@ -49,30 +49,52 @@ def escrever(caminho: Path, texto: str) -> Path:
 # --- cópia antes de atualizar os selados -----------------------------------
 
 DADOS = ("us_reference.json", "us_reference_onepiece.json", "set_meta.json", "set_meta_onepiece.json")
-# função do PowerShell engole o "--"; o git de verdade o recebe
-GIT_RESTORE = "function git { [Console]::Out.WriteLine('GIT ' + ($args -join ' ')); $global:LASTEXITCODE = 0 }; "
 HASH_MUDO = "function Get-FileHash { [CmdletBinding()] param($Path) }; "
 HASH_COM_ERRO = "function Get-FileHash { [CmdletBinding()] param($Path) Write-Error 'sem leitura' }; "
+# grava "nova" num arquivo de data logo depois do primeiro hash
+REGRAVA_NO_1O_HASH = ("$global:vez = 0; function Get-FileHash { [CmdletBinding()] param($Path) "
+                      "Microsoft.PowerShell.Utility\\Get-FileHash $Path; $global:vez++; if ($global:vez -eq 1) "
+                      "{ [IO.File]::WriteAllText((Join-Path $PWD 'data\\us_reference.json'), 'nova') } }; ")
 
 
-def selados(tmp_path, texto="primeira"):
+def git(pasta, *args):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=pasta,
+                          capture_output=True, text=True, check=True).stdout
+
+
+def selados(tmp_path, texto="local"):
+    """Repositório de verdade: a versão do git é "git"; a do PC, regravada pelo scanner, é `texto`."""
+    for nome in DADOS:
+        escrever(tmp_path / "data" / nome, "git\n")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "config", "core.autocrlf", "true")
+    git(tmp_path, "add", "data")
+    git(tmp_path, "commit", "-qm", "base")
     for nome in DADOS:
         escrever(tmp_path / "data" / nome, texto)
-    (tmp_path / "results").mkdir(exist_ok=True)
+    (tmp_path / "results").mkdir()
 
 
 def copias(tmp_path):
     return sorted((tmp_path / "results").glob("copia-antes-de-atualizar-*"))
 
 
+def lidos(pasta):
+    return {n: (pasta / n).read_text(encoding="utf-8") for n in DADOS if (pasta / n).exists()}
+
+
+def tudo(pasta):
+    return [p.read_text(encoding="utf-8") for p in pasta.rglob("*.json")]
+
+
 @precisa_ps
 def test_copia_dos_selados_guarda_e_depois_restaura(tmp_path):
     selados(tmp_path)
-    saida = rodar(comando("guardar cópia e restaurar"), tmp_path, antes=GIT_RESTORE)
-    assert "COPIA OK" in saida
-    assert "GIT restore " + " ".join(f"data/{n}" for n in DADOS) in saida
+    assert "COPIA OK" in rodar(comando("guardar cópia e restaurar"), tmp_path)
     (copia,) = copias(tmp_path)
-    assert {c.name: c.read_text(encoding="utf-8") for c in copia.iterdir()} == dict.fromkeys(DADOS, "primeira")
+    assert lidos(copia) == dict.fromkeys(DADOS, "local")
+    assert lidos(tmp_path / "data") == dict.fromkeys(DADOS, "git\n")
+    assert git(tmp_path, "status", "--porcelain", "--untracked-files=no") == ""
 
 
 @precisa_ps
@@ -80,48 +102,81 @@ def test_copia_dos_selados_nao_sobrescreve_a_do_mesmo_segundo(tmp_path):
     relogio = "function Get-Date { '2026-12-23_143000' }; "
     selados(tmp_path)
     cmd = comando("guardar cópia e restaurar")
-    assert "COPIA OK" in rodar(cmd, tmp_path, antes=GIT_RESTORE + relogio)
-    selados(tmp_path, "segunda")
-    saida = rodar(cmd, tmp_path, antes=GIT_RESTORE + relogio)
-    assert "COPIA FALHOU" in saida and "GIT restore" not in saida
+    assert "COPIA OK" in rodar(cmd, tmp_path, antes=relogio)
+    for nome in DADOS:
+        escrever(tmp_path / "data" / nome, "segunda")
+    assert "COPIA FALHOU" in rodar(cmd, tmp_path, antes=relogio)
     (copia,) = copias(tmp_path)
-    assert (copia / "set_meta.json").read_text(encoding="utf-8") == "primeira"
+    assert lidos(copia) == dict.fromkeys(DADOS, "local")
+    assert lidos(tmp_path / "data") == dict.fromkeys(DADOS, "segunda")
 
 
 @precisa_ps
 def test_copia_dos_selados_incompleta_nao_restaura(tmp_path):
-    escrever(tmp_path / "data/us_reference.json", "x")
-    (tmp_path / "results").mkdir()
-    saida = rodar(comando("guardar cópia e restaurar"), tmp_path, antes=GIT_RESTORE)
-    assert "COPIA OK" not in saida and "COPIA FALHOU" in saida and "GIT restore" not in saida
+    selados(tmp_path)
+    (tmp_path / "data/set_meta.json").unlink()
+    saida = rodar(comando("guardar cópia e restaurar"), tmp_path)
+    assert "COPIA OK" not in saida and "COPIA FALHOU" in saida
+    assert lidos(tmp_path / "data") == {n: "local" for n in DADOS if n != "set_meta.json"}
 
 
 @precisa_ps
-def test_arquivo_regravado_durante_a_copia_nao_e_descartado(tmp_path):
-    """O scanner regrava o 1º arquivo enquanto o último ainda está sendo copiado."""
+def test_arquivo_regravado_depois_do_primeiro_hash_nao_e_descartado(tmp_path):
     selados(tmp_path)
-    regrava = ("function Copy-Item { [CmdletBinding()] param($Path, $Destination) "
-               "Microsoft.PowerShell.Management\\Copy-Item $Path $Destination; "
-               "if ($Path -like '*set_meta_onepiece*') { [IO.File]::WriteAllText((Join-Path $PWD 'data\\us_reference.json'), 'nova') } }; ")
-    saida = rodar(comando("guardar cópia e restaurar"), tmp_path, antes=GIT_RESTORE + regrava)
-    assert "COPIA FALHOU" in saida and "GIT restore" not in saida
-    assert (tmp_path / "data/us_reference.json").read_text(encoding="utf-8") == "nova"
+    rodar(comando("guardar cópia e restaurar"), tmp_path, antes=REGRAVA_NO_1O_HASH)
+    assert "nova" in tudo(tmp_path)
 
 
 @precisa_ps
-def test_selados_rodando_impede_a_copia(tmp_path):
+def test_arquivo_recriado_no_meio_da_troca_fica_e_a_copia_tambem(tmp_path):
+    """O scanner recria o 1º arquivo logo depois de ele sair de data: nada é gravado por cima."""
     selados(tmp_path)
-    saida = rodar(comando("guardar cópia e restaurar"), tmp_path, antes=GIT_RESTORE,
-                  processo="python run_liga_local.py")
-    assert "COPIA FALHOU" in saida and "GIT restore" not in saida and not copias(tmp_path)
+    recria = ("function Move-Item { [CmdletBinding()] param($Path, $Destination) "
+              "Microsoft.PowerShell.Management\\Move-Item $Path $Destination; if ($Path -eq 'data/us_reference.json') "
+              "{ [IO.File]::WriteAllText((Join-Path $PWD $Path), 'nova') } }; ")
+    saida = rodar(comando("guardar cópia e restaurar"), tmp_path, antes=recria)
+    (copia,) = copias(tmp_path)
+    assert "COPIA OK" not in saida and "NAO VOLTOU: us_reference.json" in saida
+    assert lidos(tmp_path / "data") == {**dict.fromkeys(DADOS, "local"), "us_reference.json": "nova"}
+    assert lidos(copia) == {"us_reference.json": "local"}
+
+
+@precisa_ps
+def test_arquivo_aberto_por_outro_processo_desfaz_a_troca(tmp_path):
+    selados(tmp_path)
+    with open(tmp_path / "data/set_meta_onepiece.json", "a", encoding="utf-8"):
+        saida = rodar(comando("guardar cópia e restaurar"), tmp_path)
+    assert "COPIA OK" not in saida and "COPIA FALHOU" in saida
+    assert lidos(tmp_path / "data") == dict.fromkeys(DADOS, "local")
+
+
+@precisa_ps
+def test_falha_ao_por_a_versao_do_git_desfaz_a_troca(tmp_path):
+    selados(tmp_path)
+    falha = ("function Move-Item { [CmdletBinding()] param($Path, $Destination) "
+             "if ($Path -like '*/git/data/set_meta.json') { Write-Error 'sem disco'; return }; "
+             "Microsoft.PowerShell.Management\\Move-Item $Path $Destination }; ")
+    saida = rodar(comando("guardar cópia e restaurar"), tmp_path, antes=falha)
+    assert "COPIA FALHOU" in saida and "NAO VOLTOU" not in saida
+    assert lidos(tmp_path / "data") == dict.fromkeys(DADOS, "local")
+
+
+@precisa_ps
+@pytest.mark.parametrize("processo", ["python run_liga_local.py", "python build_set_meta.py", "python.exe watchdog.py"])
+def test_selados_rodando_impede_a_copia(tmp_path, processo):
+    selados(tmp_path)
+    saida = rodar(comando("guardar cópia e restaurar"), tmp_path, processo=processo)
+    assert "COPIA FALHOU" in saida and not copias(tmp_path)
+    assert lidos(tmp_path / "data") == dict.fromkeys(DADOS, "local")
 
 
 @precisa_ps
 @pytest.mark.parametrize("sem_hash", [HASH_MUDO, HASH_COM_ERRO])
 def test_sem_hash_nada_e_dado_como_conferido(tmp_path, sem_hash):
     selados(tmp_path)
-    saida = rodar(comando("guardar cópia e restaurar"), tmp_path, antes=GIT_RESTORE + sem_hash)
-    assert "COPIA OK" not in saida and "COPIA FALHOU" in saida and "GIT restore" not in saida
+    saida = rodar(comando("guardar cópia e restaurar"), tmp_path, antes=sem_hash)
+    assert "COPIA OK" not in saida and "COPIA FALHOU" in saida
+    assert lidos(tmp_path / "data") == dict.fromkeys(DADOS, "local")
     escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS)
     saida = rodar(comando("conferir sets"), tmp_path, "'RODOU'", antes=sem_hash)
     assert "LISTA RESTAURADA" not in saida and "CONFERENCIA FALHOU" in saida
@@ -172,13 +227,48 @@ def test_sem_copia_desta_rodada_nao_restaura_a_de_outra(tmp_path):
     assert orig.read_text(encoding="utf-8") == SLUGS_CONFERIDOS
 
 
+GIT_128 = "function git { $global:LASTEXITCODE = 128 }; "
+
+
 @precisa_ps
-def test_erro_do_git_nao_vira_lista_igual_nem_restaura(tmp_path):
+@pytest.mark.parametrize("atual", [SLUGS_CONFERIDOS, '{"pela metade', None])
+def test_copia_valida_volta_mesmo_com_erro_do_git(tmp_path, atual):
+    orig = tmp_path / "comc_scanner/comc_set_slugs.json"
+    orig.parent.mkdir()
+    if atual is not None:
+        escrever(orig, atual)
+    escrever(tmp_path / f"results/slugs-antes-{DATA}.json", SLUGS)
+    saida = rodar(comando("garantir lista"), tmp_path, antes=GIT_128)
+    assert "NAO CONFERI A LISTA" in saida and "LISTA IGUAL" not in saida
+    assert orig.exists() and orig.read_text(encoding="utf-8") == SLUGS
+    guardados = [p.read_text(encoding="utf-8") for p in (tmp_path / "results").glob("slugs-interrompidos-*")]
+    assert guardados == ([] if atual is None else [atual])
+
+
+@precisa_ps
+def test_erro_do_git_sem_copia_nao_vira_lista_igual(tmp_path):
     orig = escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS)
-    escrever(tmp_path / f"results/slugs-antes-{DATA}.json", '{"outra": 1}')
-    saida = rodar(comando("garantir lista"), tmp_path, antes="function git { $global:LASTEXITCODE = 128 }; ")
+    saida = rodar(comando("garantir lista"), tmp_path, antes=GIT_128)
     assert "NAO CONFERI A LISTA" in saida and "LISTA IGUAL" not in saida
     assert orig.read_text(encoding="utf-8") == SLUGS
+
+
+@precisa_ps
+@pytest.mark.parametrize("falha", [HASH_COM_ERRO, "function Copy-Item { }; "])
+def test_lista_que_nao_voltou_bloqueia_a_coleta(tmp_path, falha):
+    escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS_CONFERIDOS)
+    escrever(tmp_path / f"results/slugs-antes-{DATA}.json", SLUGS)
+    git_diz_igual = "function git { $global:LASTEXITCODE = 0 }; "
+    saida = rodar(comando("garantir lista"), tmp_path, antes=git_diz_igual + falha)
+    assert "NAO CONFERI A LISTA" in saida and "LISTA IGUAL" not in saida
+
+
+@precisa_ps
+def test_conferencia_ainda_rodando_bloqueia_a_coleta(tmp_path):
+    escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS)
+    saida = rodar(comando("garantir lista"), tmp_path, antes=GIT_DIFF,
+                  processo="python -m comc_scanner validate-slugs")
+    assert "NAO CONFERI A LISTA" in saida and "LISTA IGUAL" not in saida
 
 
 @precisa_ps
@@ -220,10 +310,27 @@ def test_ebay_so_coleta_com_a_rota_paga_desligada(tmp_path, config, livre):
 
 
 @precisa_ps
-def test_ebay_nao_coleta_se_o_python_da_trava_falhar(tmp_path):
-    escrever(tmp_path / "config.yaml", "paid_page_fallback: false\n")
-    falso = "if ($args[0] -eq '-c') { throw 'sem python' } else { 'COLETA' }"
-    assert not re.search(r"^COLETA", rodar(comando("coleta do eBay"), tmp_path, falso), re.M)
+@pytest.mark.parametrize("trava, livre", [
+    ('cmd /c "echo DESLIGADA& exit 0"', True),
+    ('cmd /c "echo DESLIGADA& exit 1"', False),
+    ('cmd /c "echo DESLIGADA& exit 9009"', False),
+    ('cmd /c "exit 1"', False),
+    ('cmd /c "echo LIGADA& exit 0"', False),
+])
+def test_ebay_so_coleta_se_a_trava_terminar_sem_erro(tmp_path, trava, livre):
+    falso = f"if ($args[0] -eq '-c') {{ {trava} }} else {{ [Console]::Out.WriteLine('COLETA') }}"
+    saida = rodar(comando("coleta do eBay"), tmp_path, falso)
+    assert bool(re.search(r"^COLETA", saida, re.M)) is livre
+    assert ("NAO RODEI" in saida) is not livre
+
+
+@precisa_ps
+def test_ebay_sem_python_nao_usa_a_resposta_anterior(tmp_path):
+    """A mesma janela já tinha uma conferência boa e o python da trava não abre."""
+    falso = "if ($args[0] -eq '-c') { python-que-nao-existe } else { [Console]::Out.WriteLine('COLETA') }"
+    cmd = comando("coleta do eBay").replace("= python -c", "= python-que-nao-existe -c")
+    saida = rodar(cmd, tmp_path, falso, antes="$rota = 'DESLIGADA'; $global:LASTEXITCODE = 0")
+    assert not re.search(r"^COLETA", saida, re.M) and "NAO RODEI" in saida
 
 
 def test_ebay_so_e_chamado_pelo_comando_com_trava():
@@ -235,41 +342,104 @@ def test_ebay_so_e_chamado_pelo_comando_com_trava():
 
 # --- resumo só da coleta de agora -------------------------------------------
 
-@precisa_ps
-def test_resumo_da_comc_usa_so_o_arquivo_desta_coleta(tmp_path):
+PYTHON_REAL = f"& '{sys.executable}' @args"
+NOVO = "comc_deals_vintage_20261223T120000Z.json"
+
+
+def comc(tmp_path, scan: str):
+    """Scanner de mentira com a mesma ligação do verdadeiro: Settings.results_dir, load_settings, main.
+
+    `scan` é o corpo da coleta; `s.results_dir` é a pasta de saída e `geral` é a results comum.
+    """
+    escrever(tmp_path / "comc_scanner/__init__.py", "")
+    escrever(tmp_path / "comc_scanner/__main__.py", f"""
+import dataclasses, pathlib, sys
+
+@dataclasses.dataclass(slots=True)
+class Settings:
+    results_dir: pathlib.Path = pathlib.Path("results")
+    comc: str = "do .env"
+
+def load_settings():
+    return Settings()
+
+def main():
+    s, geral = load_settings(), pathlib.Path("results")
+    print("SCAN", sys.argv[1:], s.comc)
+    {scan}
+
+if __name__ == "__main__":
+    sys.exit(main())
+""")
+    escrever(tmp_path / "comc_summary.py", """
+import pathlib, sys
+print("RESUMO:", pathlib.Path(sys.argv[1]).name, pathlib.Path(sys.argv[1]).read_text())
+pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("tabela")
+""")
     escrever(tmp_path / "results/comc_deals_vintage_20260101T000000Z.json", "velha")
     escrever(tmp_path / "results/comc_deals_vintage_latest.json", "velha")
-    falso = ("if ($args -contains 'scan') { Set-Content results\\comc_deals_vintage_20261223T120000Z.json nova;"
-             " Set-Content results\\comc_deals_vintage_latest.json nova } else { 'RESUMO: ' + ($args -join ' ') }")
-    saida = rodar(comando("coleta da COMC"), tmp_path, falso)
-    assert re.search(r"RESUMO: .*comc_deals_vintage_20261223T120000Z\.json", saida)
+
+
+def resumos(saida):
+    return re.findall(r"^RESUMO: (.+?)\s*$", saida, re.M)
+
+
+@precisa_ps
+def test_resumo_da_comc_usa_so_o_arquivo_desta_coleta(tmp_path):
+    comc(tmp_path, f'(s.results_dir / "{NOVO}").write_text("nova")')
+    saida = rodar(comando("coleta da COMC"), tmp_path, PYTHON_REAL)
+    assert resumos(saida) == [f"{NOVO} nova"] and "COLETA INCOMPLETA" not in saida
+    assert "['scan', '--sets', 'Base Set', '--era', 'vintage', '--max-pages', '1'," in saida and "do .env" in saida
 
 
 @precisa_ps
 def test_coleta_da_comc_que_falha_nao_gera_resumo_velho(tmp_path):
-    escrever(tmp_path / "results/comc_deals_vintage_20260101T000000Z.json", "velha")
-    escrever(tmp_path / "results/comc_deals_vintage_latest.json", "velha")
-    falso = "if ($args -notcontains 'scan') { 'RESUMO: ' + ($args -join ' ') }"
-    saida = rodar(comando("coleta da COMC"), tmp_path, falso)
-    assert "SEM COLETA NOVA" in saida and not re.search(r"^RESUMO", saida, re.M)
-
-
-@precisa_ps
-def test_arquivo_antigo_com_data_futura_nao_vira_coleta_nova(tmp_path):
-    velho = escrever(tmp_path / "results/comc_deals_vintage_20260101T000000Z.json", "velha")
+    comc(tmp_path, "return 2")
+    velho = tmp_path / "results/comc_deals_vintage_20260101T000000Z.json"
     os.utime(velho, (4102444800, 4102444800))  # 2100
-    falso = "if ($args -notcontains 'scan') { 'RESUMO: ' + ($args -join ' ') }"
-    saida = rodar(comando("coleta da COMC"), tmp_path, falso)
-    assert "SEM COLETA NOVA" in saida and not re.search(r"^RESUMO", saida, re.M)
+    saida = rodar(comando("coleta da COMC"), tmp_path, PYTHON_REAL)
+    assert "Codigo da coleta: 2" in saida and "SEM COLETA NOVA" in saida and not resumos(saida)
 
 
 @precisa_ps
-def test_duas_coletas_novas_nao_geram_tabela(tmp_path):
-    (tmp_path / "results").mkdir()
-    falso = ("if ($args -contains 'scan') { 1..2 | ForEach-Object { Set-Content"
-             " results\\comc_deals_vintage_2026122${_}T120000Z.json nova } } else { 'RESUMO' }")
-    saida = rodar(comando("coleta da COMC"), tmp_path, falso)
-    assert "MAIS DE UMA COLETA NOVA" in saida and not re.search(r"^RESUMO", saida, re.M)
+def test_erro_passageiro_na_primeira_listagem_nao_traz_json_velho(tmp_path):
+    comc(tmp_path, "pass")
+    falha = ("$global:vez = 0; function Get-ChildItem { [CmdletBinding()] param($Path, $LiteralPath, $Filter) "
+             "$global:vez++; if ($global:vez -eq 1) { Write-Error 'rede fora'; return }; "
+             "Microsoft.PowerShell.Management\\Get-ChildItem @PSBoundParameters }; ")
+    saida = rodar(comando("coleta da COMC"), tmp_path, PYTHON_REAL, antes=falha)
+    assert "Codigo da coleta: 0" in saida and "COLETA FALHOU" in saida and not resumos(saida)
+
+
+@precisa_ps
+def test_arquivo_de_outra_coleta_nao_vira_o_desta(tmp_path):
+    comc(tmp_path, f'(geral / "{NOVO}").write_text("de outra")')
+    saida = rodar(comando("coleta da COMC"), tmp_path, PYTHON_REAL)
+    assert "SEM COLETA NOVA" in saida and not resumos(saida)
+
+
+@precisa_ps
+def test_gravacoes_parciais_da_mesma_coleta_usam_a_ultima(tmp_path):
+    comc(tmp_path, f'(s.results_dir / "{NOVO}").write_text("final"); '
+                   '(s.results_dir / "comc_deals_vintage_20261223T115900Z.json").write_text("parcial"); '
+                   '(s.results_dir / "comc_deals_vintage_latest.json").write_text("final"); return 2')
+    saida = rodar(comando("coleta da COMC"), tmp_path, PYTHON_REAL)
+    assert resumos(saida) == [f"{NOVO} final"] and "COLETA INCOMPLETA" in saida
+
+
+@precisa_ps
+def test_pasta_da_coleta_que_ja_existe_nao_e_reaproveitada(tmp_path):
+    comc(tmp_path, "pass")
+    escrever(tmp_path / f"results/coleta-comc-2026-12-23_143000/{NOVO}", "velha")
+    saida = rodar(comando("coleta da COMC"), tmp_path, PYTHON_REAL, antes="function Get-Date { '2026-12-23_143000' }; ")
+    assert "COLETA FALHOU" in saida and "SCAN" not in saida and not resumos(saida)
+
+
+@precisa_ps
+def test_tabela_que_falha_e_avisada(tmp_path):
+    comc(tmp_path, f'(s.results_dir / "{NOVO}").write_text("nova")')
+    escrever(tmp_path / "comc_summary.py", "raise SystemExit(1)")
+    assert "COLETA FALHOU: a tabela falhou" in rodar(comando("coleta da COMC"), tmp_path, PYTHON_REAL)
 
 
 @precisa_ps
