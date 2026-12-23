@@ -6,7 +6,7 @@
 
 **O que deve aparecer:** uma linha por pasta, uma linha por teste e o caminho de dois arquivos `abrir.html`. Aí ele para e espera você salvar as páginas e escrever "salvei".
 
-Versão de 23/12/2026. Mudou em relação à de 22/12: a cópia dos selados vai para uma pasta nova a cada vez, a lista de sets da COMC volta ao original mesmo se o teste falhar, o eBay só roda com a rota paga conferida como desligada e cada tabela só sai da coleta feita na hora. Os comandos são testados em `tooling/test_roteiro_pc.py`. O que mudou nos scanners em 22/12 está no [registro da revisão](2026-12-22-revisao-dos-scanners.md).
+Versão de 23/12/2026. Mudou em relação à de 22/12: a cópia dos selados vai para uma pasta nova a cada vez, a lista de sets da COMC volta ao original mesmo se o teste falhar, o eBay só roda se o próprio comando confirmar a rota paga desligada e cada tabela só sai da coleta feita na hora. Os comandos são testados em `tooling/test_roteiro_pc.py`. O que mudou nos scanners em 22/12 está no [registro da revisão](2026-12-22-revisao-dos-scanners.md).
 
 ```text
 Atualize todas as cópias dos meus scanners neste PC, de uma vez, e depois faça um teste pequeno em cada um. Não perca nada que exista só aqui.
@@ -19,7 +19,7 @@ REGRAS
 - Um teste por vez, uma vez cada. Se um falhar, mostre a mensagem e siga para o próximo. Não feche a janela do Chrome que um teste abrir.
 - Nos testes, use .venv\Scripts\python.exe se existir na pasta; senão, python. Vale também para o python dentro dos comandos de PowerShell.
 - Linha que começa com "PowerShell (nome):" é um comando só: rode inteiro no PowerShell, dentro da pasta do teste, sem dividir.
-- Onde estiver DATA, ponha a data e a hora de agora (exemplo: 2026-12-23_1430), a mesma nas linhas daquele teste. Nunca reaproveite um nome que já existe.
+- Onde estiver DATA, inclusive dentro dos comandos de PowerShell, ponha a data e a hora de agora (exemplo: 2026-12-23_1430), a mesma nas linhas daquele teste. Nunca reaproveite um nome que já existe.
 - Tabela só da coleta feita agora. Se a coleta não criar o arquivo dela, diga "sem coleta nova" e não gere nem mostre tabela de arquivo antigo.
 
 PARTE 1 - ATUALIZAR
@@ -41,8 +41,8 @@ d) git rev-list --count FETCH_HEAD..HEAD  -> precisa ser 0 (nada gravado só nes
 e) git merge --ff-only --no-overwrite-ignore FETCH_HEAD  -> se recusar, pare nessa pasta.
 
 Caso esperado: na pasta sealed-arbitrage-scanner, o próprio scanner regrava tabelas em data (us_reference.json, us_reference_onepiece.json, set_meta.json, set_meta_onepiece.json). Se SÓ esses arquivos aparecerem no passo b, pare nela e me pergunte: "Posso guardar uma cópia e atualizar?". Só com o meu sim, rode:
-PowerShell (guardar cópia): $copia = 'results\copia-antes-de-atualizar-' + (Get-Date -Format 'yyyy-MM-dd_HHmmss'); try { New-Item -ItemType Directory $copia -ErrorAction Stop | Out-Null; foreach ($n in 'us_reference.json','us_reference_onepiece.json','set_meta.json','set_meta_onepiece.json') { Copy-Item "data\$n" "$copia\$n" -ErrorAction Stop; if ((Get-FileHash "data\$n").Hash -ne (Get-FileHash "$copia\$n").Hash) { throw "$n saiu diferente" } }; "COPIA OK: $copia" } catch { "COPIA FALHOU: $_" }
-Se aparecer "COPIA OK", rode git restore apenas nos arquivos listados no passo b e continue no passo c. Se não aparecer, pare nessa pasta e não rode git restore.
+PowerShell (guardar cópia e restaurar): function Ler-Hash($p) { $h = (Get-FileHash $p -ErrorAction Stop).Hash; if (-not $h) { throw "nao consegui conferir $p" }; $h }; $nomes = 'us_reference.json','us_reference_onepiece.json','set_meta.json','set_meta_onepiece.json'; $copia = 'results\copia-antes-de-atualizar-' + (Get-Date -Format 'yyyy-MM-dd_HHmmss'); try { if (@(Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" -ErrorAction Stop | Where-Object { $_.CommandLine -match 'run_liga_local|sealed|build_us_reference' }).Count) { throw 'o scanner esta rodando agora' }; New-Item -ItemType Directory $copia -ErrorAction Stop | Out-Null; foreach ($n in $nomes) { Copy-Item "data\$n" "$copia\$n" -ErrorAction Stop }; foreach ($n in $nomes) { if ((Ler-Hash "data\$n") -ne (Ler-Hash "$copia\$n")) { throw "$n mudou durante a copia" } }; git restore -- data/us_reference.json data/us_reference_onepiece.json data/set_meta.json data/set_meta_onepiece.json; if ($LASTEXITCODE -ne 0) { throw 'o git restore falhou' }; "COPIA OK: $copia" } catch { "COPIA FALHOU: $_" }
+Ele guarda a cópia, confere e só então volta esses arquivos à versão do git. Se aparecer "COPIA OK", continue no passo c. Se não, pare nessa pasta e não rode git restore por conta própria.
 
 Ao terminar, mostre uma linha por pasta: atualizada, já estava em dia ou parou (e por quê).
 
@@ -72,18 +72,17 @@ Nos testes 4 e 5 os preços de venda podem estar velhos e nada sair verde. Aqui 
 
 6. COMC, em scanner-comc (abre uma janela de navegador):
 Este comando confere os sets e devolve a lista original no fim, mesmo se a conferência falhar:
-PowerShell (conferir sets): $o = 'comc_scanner\comc_set_slugs.json'; $d = Get-Date -Format 'yyyy-MM-dd_HHmmss'; $antes = "results\slugs-antes-$d.json"; try { Copy-Item $o $antes -ErrorAction Stop; try { python -m comc_scanner validate-slugs } finally { Copy-Item $o "results\slugs-conferidos-$d.json" -ErrorAction Continue; Copy-Item $antes $o -Force -ErrorAction Continue; if ((Get-FileHash $o).Hash -eq (Get-FileHash $antes).Hash) { 'LISTA RESTAURADA' } else { 'LISTA NAO VOLTOU' } } } catch { "CONFERENCIA FALHOU: $_" }
-Depois rode sempre este, mesmo que o anterior tenha falhado, travado ou passado do tempo (antes, espere ele terminar ou feche-o):
-PowerShell (garantir lista): $o = 'comc_scanner\comc_set_slugs.json'; git diff --quiet -- $o; if ($LASTEXITCODE -ne 0) { $antes = Get-ChildItem results\slugs-antes-*.json | Sort-Object Name | Select-Object -Last 1; if ($antes) { Copy-Item $antes.FullName $o -Force }; git diff --quiet -- $o }; if ($LASTEXITCODE -eq 0) { 'LISTA IGUAL' } else { 'LISTA DIFERENTE' }
-Se aparecer "LISTA DIFERENTE", não rode a coleta da COMC e me avise.
+PowerShell (conferir sets): function Ler-Hash($p) { $h = (Get-FileHash $p -ErrorAction Stop).Hash; if (-not $h) { throw "nao consegui conferir $p" }; $h }; $o = 'comc_scanner\comc_set_slugs.json'; $antes = 'results\slugs-antes-DATA.json'; try { if (Test-Path $antes) { throw "ja existe $antes, use outra DATA" }; Copy-Item $o "$antes.tmp" -ErrorAction Stop; if ((Ler-Hash $o) -ne (Ler-Hash "$antes.tmp")) { throw 'a copia saiu diferente' }; Move-Item "$antes.tmp" $antes -ErrorAction Stop; try { python -m comc_scanner validate-slugs } finally { Copy-Item $o 'results\slugs-conferidos-DATA.json' -ErrorAction Continue; Copy-Item $antes $o -Force -ErrorAction Continue; if ((Ler-Hash $o) -eq (Ler-Hash $antes)) { 'LISTA RESTAURADA' } else { 'LISTA NAO VOLTOU' } } } catch { "CONFERENCIA FALHOU: $_" }
+Depois rode sempre este, com a mesma DATA, mesmo que o anterior tenha falhado, travado ou passado do tempo (antes, espere ele terminar ou feche-o):
+PowerShell (garantir lista): function Ler-Hash($p) { $h = (Get-FileHash $p -ErrorAction Stop).Hash; if (-not $h) { throw "nao consegui conferir $p" }; $h }; $o = 'comc_scanner\comc_set_slugs.json'; $antes = 'results\slugs-antes-DATA.json'; try { git diff --quiet -- $o; $g = $LASTEXITCODE; if ($g -eq 1 -and (Test-Path $antes)) { Copy-Item $antes $o -Force -ErrorAction Stop; if ((Ler-Hash $o) -ne (Ler-Hash $antes)) { throw 'a lista nao voltou' }; git diff --quiet -- $o; $g = $LASTEXITCODE }; if ($g -eq 0) { 'LISTA IGUAL' } elseif ($g -eq 1) { 'LISTA DIFERENTE' } else { throw "o git deu erro $g" } } catch { "NAO CONFERI A LISTA: $_" }
+Só siga para a coleta da COMC se aparecer "LISTA IGUAL". Se não, pule a coleta e me avise.
 Diga o resultado dos quatro sets: 151, Platinum, HeartGold SoulSilver e Silver Tempest.
 Este faz a coleta e só gera a tabela do arquivo que ela criou:
-PowerShell (coleta da COMC): $ini = Get-Date; python -m comc_scanner scan --sets "Base Set" --era vintage --max-pages 1 --paginas-salvas data/pricecharting; "Codigo da coleta: $LASTEXITCODE"; $novo = Get-ChildItem results\comc_deals_vintage_2*.json -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $ini } | Sort-Object LastWriteTime | Select-Object -Last 1; if ($novo) { python comc_summary.py $novo.FullName -o "results\teste-comc-$(Get-Date -Format 'yyyy-MM-dd_HHmmss').md" } else { 'SEM COLETA NOVA' }
+PowerShell (coleta da COMC): try { if (@(Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" -ErrorAction Stop | Where-Object { $_.CommandLine -match 'comc_scanner' }).Count) { throw 'o scanner esta rodando agora' }; $ja = @(Get-ChildItem results\comc_deals_vintage_2*.json -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }); python -m comc_scanner scan --sets "Base Set" --era vintage --max-pages 1 --paginas-salvas data/pricecharting; "Codigo da coleta: $LASTEXITCODE"; $novo = @(Get-ChildItem results\comc_deals_vintage_2*.json -ErrorAction SilentlyContinue | Where-Object { $ja -notcontains $_.Name }); if ($novo.Count -eq 1) { python comc_summary.py $novo[0].FullName -o "results\teste-comc-$(Get-Date -Format 'yyyy-MM-dd_HHmmss').md" } elseif ($novo.Count -gt 1) { 'MAIS DE UMA COLETA NOVA: nao gerei tabela' } else { 'SEM COLETA NOVA' } } catch { "COLETA FALHOU: $_" }
 
-7. eBay, em ebay-arbitrage-scanner. Antes, confira que o serviço pago está desligado:
-PowerShell (rota paga): $l = @(Get-Content config.yaml -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\s*paid_page_fallback\s*:' }); if ($l.Count -eq 1 -and $l[0] -match '^\s*paid_page_fallback\s*:\s*false\s*(#.*)?$') { 'ROTA PAGA DESLIGADA' } else { 'NAO RODE' }
-Só continue se aparecer "ROTA PAGA DESLIGADA". Se não, pule o eBay, não mude o config.yaml e me avise.
-python main.py --group 3 --max-pages 1 --max-cards 25 --paginas-salvas data/pricecharting --out results/teste-ebay-DATA.json --csv data/teste-ebay-DATA.csv
+7. eBay, em ebay-arbitrage-scanner. Este comando confere que o serviço pago está desligado e só então coleta:
+PowerShell (coleta do eBay): $rota = python -c "import yaml; p=[yaml.safe_load(open('config.yaml',encoding='utf-8'))]; v=[]; [(p.extend(x.values() if isinstance(x,dict) else x if isinstance(x,list) else []), v.extend([x['paid_page_fallback']] if isinstance(x,dict) and 'paid_page_fallback' in x else [])) for x in p]; print('DESLIGADA' if v and all(a is False for a in v) else 'LIGADA')"; if ("$rota" -ceq 'DESLIGADA') { 'ROTA PAGA DESLIGADA'; python main.py --group 3 --max-pages 1 --max-cards 25 --paginas-salvas data/pricecharting --out results/teste-ebay-DATA.json --csv data/teste-ebay-DATA.csv } else { 'NAO RODEI: rota paga ligada ou nao conferida' }
+Se aparecer "NAO RODEI", pule o eBay, não rode main.py por fora deste comando, não mude o config.yaml e me avise.
 Nesta primeira vez, "FALTARAM PREÇOS" ou "NÃO CONSEGUI OS PREÇOS" é o esperado.
 
 8. Integrado, em integrated-scanner. Só rode se MYP e CardTrader foram atualizados:
@@ -99,7 +98,7 @@ PARTE 5 - SÓ QUANDO EU ESCREVER "salvei"
 Eu abro até 3 links de cada abrir.html no Chrome, confiro a moeda USD e salvo com Ctrl+S, tipo "Página da web, somente HTML", na mesma pasta do abrir.html. Vale por 24 horas.
 Quando eu escrever "salvei", repita as coletas e gere as tabelas:
 - COMC: rode de novo o comando "coleta da COMC" do teste 6. Ele já gera a tabela.
-- eBay: rode de novo o comando "rota paga" do teste 7. Só com "ROTA PAGA DESLIGADA", repita a coleta do teste 7 com uma DATA nova e depois:
+- eBay: rode de novo o comando "coleta do eBay" do teste 7, com uma DATA nova, e depois:
 python ebay_summary.py ARQUIVO_JSON -o results/teste-ebay-DATA.md
 ARQUIVO_JSON é o caminho que esta coleta imprimir em "Artefato JSON". Se ela não imprimir, ou o arquivo não existir, diga "sem coleta nova" e não gere a tabela.
 Mostre as tabelas, quantas páginas salvas foram lidas e o motivo de cada uma recusada. Como salvei poucas, "FALTARAM PREÇOS" para as outras cartas é normal.
