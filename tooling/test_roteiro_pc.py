@@ -621,7 +621,7 @@ def test_liga_que_falha_e_avisada(tmp_path, monkeypatch):
 @pytest.mark.parametrize("nome", re.findall(r"^PowerShell \((coleta [^)]+|conferir sets)\):", BLOCO, re.M))
 def test_duas_coletas_no_mesmo_segundo_usam_pastas_diferentes(tmp_path, nome):
     escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS)
-    falso = "if ($args[1] -match 'import yaml') { 'DESLIGADA' }; cmd /c 'exit 0'"
+    falso = "if ($args[1] -match 'import yaml') { 'DESLIGADA' }; if ($args[0] -eq 'run_liga_local.py') { $null = mkdir \"results/unified_$(New-Guid)\" }; cmd /c 'exit 0'"
     relogio = "function Get-Date { '2026-12-23_143000' }; "
     for _ in range(2):
         assert "FALHOU" not in rodar(comando(nome), tmp_path, falso, antes=relogio)
@@ -633,36 +633,48 @@ def test_duas_coletas_no_mesmo_segundo_usam_pastas_diferentes(tmp_path, nome):
 RUN_LIGA = """
 import os, pathlib, sys
 print("SCAN", sys.argv[1:])
+nova = pathlib.Path("results/unified_" + os.environ["VEZ"])
+if os.environ["CODIGO"] == "0":
+    nova.mkdir(parents=True)
+    (nova / "preco.txt").write_text(os.environ["VEZ"])
+    for antiga in nova.parent.glob("unified_*"):    # uma planilha aberta no Excel mexe na pasta antiga
+        if antiga != nova:
+            os.utime(antiga, (4e9, 4e9))
 if "--no-snapshot" not in sys.argv:          # como o verdadeiro: a nota sai no fim, em snapshots/
     import runpy
     sys.argv = ["x"]
     runpy.run_path("scripts/snapshot.py", run_name="__main__")
 sys.exit(int(os.environ["CODIGO"]))
 """
-# mesma ligação dos verdadeiros: OUT_DIR no módulo, "-friendly" usa o OUT_DIR do outro; só o ptbr tem --out-dir
+# mesma ligação dos verdadeiros: OUT_DIR no módulo, "-friendly" usa o OUT_DIR do outro; só o ptbr tem --out-dir;
+# sem --scan-dir, os dois leem a pasta mexida por último
 SNAPSHOT = """
 import argparse, os, pathlib
 OUT_DIR = pathlib.Path("snapshots")
-def main():
+def opcoes(*nomes):
     p = argparse.ArgumentParser()
-    if os.environ["REPO"] == "pt":
-        p.add_argument("--out-dir")
-    a = p.parse_args()
+    for n in ("--scan-dir", *nomes):
+        p.add_argument(n)
+    return p.parse_args()
+def preco(a):
+    scan = a.scan_dir or max(pathlib.Path("results").glob("unified_*"), key=os.path.getmtime)
+    return (pathlib.Path(scan) / "preco.txt").read_text()
+def main():
+    a = opcoes(*(["--out-dir"] if os.environ["REPO"] == "pt" else []))
     pasta = pathlib.Path(getattr(a, "out_dir", None) or OUT_DIR)
     pasta.mkdir(exist_ok=True)
-    (pasta / "scan-2026-12-23-1430.md").write_text(os.environ["VEZ"])
+    (pasta / "scan-2026-12-23-1430.md").write_text(preco(a))
 if __name__ == "__main__":
     main()
 """
 FRIENDLY = """
-import os
 import snapshot as snap
 def main():
-    (snap.OUT_DIR / "scan-2026-12-23-1430-friendly.md").write_text(os.environ["VEZ"])
+    (snap.OUT_DIR / "scan-2026-12-23-1430-friendly.md").write_text(snap.preco(snap.opcoes()))
 """
 
 
-def coletar_selados(tmp_path, monkeypatch, repo, vez, codigo=0):
+def coletar_selados(tmp_path, monkeypatch, repo, vez, codigo=0, processo=""):
     escrever(tmp_path / "run_liga_local.py", RUN_LIGA)
     escrever(tmp_path / "scripts/snapshot.py", SNAPSHOT)
     if repo == "en":
@@ -671,7 +683,7 @@ def coletar_selados(tmp_path, monkeypatch, repo, vez, codigo=0):
         monkeypatch.setenv(k, v)
     trecho = BLOCO.split({"en": "\n4. Selados", "pt": "\n5. Selados"}[repo], 1)[1].split("\n\n", 1)[0]
     cmd, = re.findall(r"^(?:PowerShell \([^)]*\): )?((?:try|python) .+)$", trecho, re.M)
-    return rodar(cmd, tmp_path, PYTHON_REAL, antes="function Get-Date { '2026-12-23_143000' }; ")
+    return rodar(cmd, tmp_path, PYTHON_REAL, antes="function Get-Date { '2026-12-23_143000' }; ", processo=processo)
 
 
 @precisa_ps
@@ -693,6 +705,37 @@ def test_coleta_dos_selados_que_falha_nao_gera_nota(tmp_path, monkeypatch, repo)
     assert not list(tmp_path.rglob("*.md"))
 
 
+@precisa_ps
+@pytest.mark.parametrize("repo", ["en", "pt"])
+def test_pasta_antiga_mexida_no_meio_nao_vira_a_nota(tmp_path, monkeypatch, repo):
+    escrever(tmp_path / "results/unified_antiga/preco.txt", "antiga")
+    saida = coletar_selados(tmp_path, monkeypatch, repo, "nova")
+    assert "COLETA LIDA: results/unified_nova" in saida
+    assert {p.read_text() for p in tmp_path.rglob("*.md")} == {"nova"}
+
+
+@precisa_ps
+@pytest.mark.parametrize("repo", ["en", "pt"])
+@pytest.mark.parametrize("programa", ["run_liga_local", "run_all_sources", "build_us_reference", "build_ebay_reference",
+                                      "build_sold_reference", "build_set_meta", "sealed_arbitrage_scanner", "watchdog"])
+def test_coleta_de_selados_aberta_barra_o_teste(tmp_path, monkeypatch, repo, programa):
+    saida = coletar_selados(tmp_path, monkeypatch, repo, "nova", processo=f"python {programa}.py --chave SEGREDO")
+    assert "uma coleta de selados esta aberta" in saida and "SCAN" not in saida and "SEGREDO" not in saida
+    assert not (tmp_path / "snapshots").exists()
+
+
+@precisa_ps
+@pytest.mark.parametrize("repo", ["en", "pt"])
+def test_python_de_outro_projeto_nao_barra_os_selados(tmp_path, monkeypatch, repo):
+    saida = coletar_selados(tmp_path, monkeypatch, repo, "nova", processo="python scripts/build_site.py --watchdog")
+    assert "COLETA LIDA" in saida and "FALHOU" not in saida
+
+
+def test_o_texto_explica_a_nota_que_falha_com_codigo_0():
+    trecho = BLOCO.split("\n4. Selados", 1)[1].split("\nPowerShell", 1)[0]
+    assert '"a nota falhou"' in trecho and "leu, mas nada serviu para a tabela" in trecho
+
+
 # --- CardTrader: uma coleta por vez, e nunca na pasta de estado real -----------
 
 PULE = ('PULE ESTE TESTE POR ENQUANTO: não rode o comando abaixo e não o adapte. Ele usa a pasta de estado real '
@@ -704,9 +747,20 @@ def test_cardtrader_fica_pulado_enquanto_usar_a_pasta_de_estado_real():
     assert "--state-dir" in comando("coleta do CardTrader") or f"\n2. CardTrader, em card-trader-scanner. {PULE}" in BLOCO
 
 
-def test_integrado_nao_roda_com_uma_coleta_do_cardtrader_aberta():
-    integrado = BLOCO.split("\n8. Integrado", 1)[1].split("\n\n", 1)[0]
-    assert "cardtrader_scanner.py" in integrado and "pule este teste e me avise" in integrado
+@precisa_ps
+@pytest.mark.parametrize("programa", ["cardtrader_scanner", "op_scanner"])
+def test_integrado_nao_roda_com_uma_coleta_do_cardtrader_aberta(tmp_path, programa):
+    saida = rodar(comando("integrado"), tmp_path, "'RODOU'", processo=f"python {programa}.py --chave SEGREDO")
+    assert "NAO RODEI: ha uma coleta do CardTrader aberta" in saida
+    assert "RODOU" not in saida and "SEGREDO" not in saida
+
+
+@precisa_ps
+def test_integrado_roda_sem_coleta_aberta_e_so_pelo_comando_com_trava(tmp_path):
+    saida = rodar(comando("integrado"), tmp_path, "'RODOU ' + (($args | % { $_ -join ',' }) -join ' '); $global:LASTEXITCODE = 0", processo="python outro.py")
+    assert "RODOU run_integrated.py --sets PFO --sources myp,ct --myp-max-products 5" in saida
+    assert "Codigo da coleta: 0" in saida
+    assert not re.findall(r"^python run_integrated", BLOCO, re.M)
 
 
 def test_o_resumo_do_ebay_le_o_que_a_coleta_imprimiu():
