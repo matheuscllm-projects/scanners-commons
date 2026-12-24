@@ -18,9 +18,9 @@ Conferidas presentes em 2026-06-22:
 | `EBAY_CLIENT_ID` | login na eBay Browse API | eBay |
 | `EBAY_CLIENT_SECRET` | senha da eBay Browse API | eBay |
 
-Conferir uma chave (PowerShell):
+Conferir uma chave (PowerShell). Responde só `presente` ou `ausente`: o valor não aparece na tela nem no histórico da conversa.
 ```powershell
-[System.Environment]::GetEnvironmentVariable('POKEMONTCG_API_KEY','User')
+if ([System.Environment]::GetEnvironmentVariable('POKEMONTCG_API_KEY','User')) { 'presente' } else { 'ausente' }
 ```
 
 O CardTrader também lê **`CT_JWT`** (token da API do CardTrader) — fica no arquivo `.env` do repo do CT, não nas variáveis globais.
