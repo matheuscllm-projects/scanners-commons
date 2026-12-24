@@ -628,6 +628,87 @@ def test_duas_coletas_no_mesmo_segundo_usam_pastas_diferentes(tmp_path, nome):
     assert len(list(tmp_path.glob("*/co*-2026-12-23_143000*"))) == 2
 
 
+# --- selados: a nota leva só hora e minuto no nome -----------------------------
+
+RUN_LIGA = """
+import os, pathlib, sys
+print("SCAN", sys.argv[1:])
+if "--no-snapshot" not in sys.argv:          # como o verdadeiro: a nota sai no fim, em snapshots/
+    import runpy
+    sys.argv = ["x"]
+    runpy.run_path("scripts/snapshot.py", run_name="__main__")
+sys.exit(int(os.environ["CODIGO"]))
+"""
+# mesma ligação dos verdadeiros: OUT_DIR no módulo, "-friendly" usa o OUT_DIR do outro; só o ptbr tem --out-dir
+SNAPSHOT = """
+import argparse, os, pathlib
+OUT_DIR = pathlib.Path("snapshots")
+def main():
+    p = argparse.ArgumentParser()
+    if os.environ["REPO"] == "pt":
+        p.add_argument("--out-dir")
+    a = p.parse_args()
+    pasta = pathlib.Path(getattr(a, "out_dir", None) or OUT_DIR)
+    pasta.mkdir(exist_ok=True)
+    (pasta / "scan-2026-12-23-1430.md").write_text(os.environ["VEZ"])
+if __name__ == "__main__":
+    main()
+"""
+FRIENDLY = """
+import os
+import snapshot as snap
+def main():
+    (snap.OUT_DIR / "scan-2026-12-23-1430-friendly.md").write_text(os.environ["VEZ"])
+"""
+
+
+def coletar_selados(tmp_path, monkeypatch, repo, vez, codigo=0):
+    escrever(tmp_path / "run_liga_local.py", RUN_LIGA)
+    escrever(tmp_path / "scripts/snapshot.py", SNAPSHOT)
+    if repo == "en":
+        escrever(tmp_path / "scripts/snapshot_friendly.py", FRIENDLY)
+    for k, v in {"REPO": repo, "VEZ": vez, "CODIGO": str(codigo)}.items():
+        monkeypatch.setenv(k, v)
+    trecho = BLOCO.split({"en": "\n4. Selados", "pt": "\n5. Selados"}[repo], 1)[1].split("\n\n", 1)[0]
+    cmd, = re.findall(r"^(?:PowerShell \([^)]*\): )?((?:try|python) .+)$", trecho, re.M)
+    return rodar(cmd, tmp_path, PYTHON_REAL, antes="function Get-Date { '2026-12-23_143000' }; ")
+
+
+@precisa_ps
+@pytest.mark.parametrize("repo", ["en", "pt"])
+def test_duas_notas_dos_selados_no_mesmo_minuto_ficam_as_duas(tmp_path, monkeypatch, repo):
+    for vez in ("primeira", "segunda"):
+        saida = coletar_selados(tmp_path, monkeypatch, repo, vez)
+        assert "--max-por-categoria" in saida and "COLETA INCOMPLETA" not in saida and "FALHOU" not in saida
+    notas = sorted((p.name, p.read_text()) for p in (tmp_path / "snapshots").rglob("*.md"))
+    nomes = ["scan-2026-12-23-1430-friendly.md"] * (repo == "en") + ["scan-2026-12-23-1430.md"]
+    assert notas == [(n, vez) for n in nomes for vez in ("primeira", "segunda")]
+
+
+@precisa_ps
+@pytest.mark.parametrize("repo", ["en", "pt"])
+def test_coleta_dos_selados_que_falha_nao_gera_nota(tmp_path, monkeypatch, repo):
+    saida = coletar_selados(tmp_path, monkeypatch, repo, "nova", codigo=3)
+    assert "Codigo da coleta: 3" in saida and "COLETA INCOMPLETA" in saida and "SEM NOTA" in saida
+    assert not list(tmp_path.rglob("*.md"))
+
+
+# --- CardTrader: uma coleta por vez, e nunca na pasta de estado real -----------
+
+PULE = ('PULE ESTE TESTE POR ENQUANTO: não rode o comando abaixo e não o adapte. Ele usa a pasta de estado real '
+        '(%LOCALAPPDATA%\\CardTraderScanner), limpa os preços guardados e pode deixar o set "por" fora das minhas coletas por '
+        '7 dias. Escreva "CardTrader: pulado, falta a pasta de estado separada" e siga para o teste 3.')
+
+
+def test_cardtrader_fica_pulado_enquanto_usar_a_pasta_de_estado_real():
+    assert "--state-dir" in comando("coleta do CardTrader") or f"\n2. CardTrader, em card-trader-scanner. {PULE}" in BLOCO
+
+
+def test_integrado_nao_roda_com_uma_coleta_do_cardtrader_aberta():
+    integrado = BLOCO.split("\n8. Integrado", 1)[1].split("\n\n", 1)[0]
+    assert "cardtrader_scanner.py" in integrado and "pule este teste e me avise" in integrado
+
+
 def test_o_resumo_do_ebay_le_o_que_a_coleta_imprimiu():
     # o do eBay vem do que a própria coleta imprimiu
     assert re.findall(r"^python ebay_summary\.py (\S+)", BLOCO, re.M) == ["ARQUIVO_JSON"]
