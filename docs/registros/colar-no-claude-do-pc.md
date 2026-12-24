@@ -6,7 +6,7 @@
 
 **O que deve aparecer:** uma linha por pasta, uma linha por teste e o caminho de dois arquivos `abrir.html`. Aí ele para e espera você salvar as páginas e escrever "salvei".
 
-Versão de 24/12/2026. Mudou em relação à de 22/12: a cópia dos selados vai para uma pasta nova a cada vez e a troca não grava por cima de nada, a conferência dos sets da COMC trabalha numa cópia e nunca grava na lista original, o eBay só roda se o próprio comando confirmar a rota paga desligada, as coletas da COMC e do eBay gravam cada uma numa pasta só dela e cada tabela só sai da coleta feita na hora. Os comandos são testados em `tooling/test_roteiro_pc.py`. O que mudou nos scanners em 22/12 está no [registro da revisão](2026-12-22-revisao-dos-scanners.md).
+Versão de 24/12/2026. Mudou em relação à de 22/12: a cópia dos selados vai para uma pasta nova a cada vez e a troca não grava por cima de nada, a conferência dos sets da COMC trabalha numa cópia e nunca grava na lista original, o eBay só roda se o próprio comando confirmar a rota paga desligada, as coletas do MYP, do CardTrader, da COMC e do eBay gravam cada uma numa pasta só dela, e refazer uma coleta interrompida não mexe no arquivo que permite continuar a anterior e cada tabela só sai da coleta feita na hora. Os comandos são testados em `tooling/test_roteiro_pc.py`. O que mudou nos scanners em 22/12 está no [registro da revisão](2026-12-22-revisao-dos-scanners.md).
 
 ```text
 Atualize todas as cópias dos meus scanners neste PC, de uma vez, e depois faça um teste pequeno em cada um. Não perca nada que exista só aqui.
@@ -19,7 +19,7 @@ REGRAS
 - Um teste por vez, uma vez cada. Se um falhar, mostre a mensagem e siga para o próximo. Não feche a janela do Chrome que um teste abrir.
 - Nos testes, use .venv\Scripts\python.exe se existir na pasta; senão, python. Vale também para o python dentro dos comandos de PowerShell.
 - Linha que começa com "PowerShell (nome):" é um comando só: rode inteiro no PowerShell, dentro da pasta do teste, sem dividir.
-- Onde estiver DATA, ponha a data e a hora de agora (exemplo: 2026-12-23_1430), a mesma nas linhas daquele teste. Nunca reaproveite um nome que já existe.
+- Para refazer a coleta do MYP, do CardTrader, da COMC ou do eBay, rode o mesmo comando de novo: ele cria outra pasta. Não apague nem reaproveite a anterior.
 - Tabela só da coleta feita agora. Se a coleta não criar o arquivo dela, diga "sem coleta nova" e não gere nem mostre tabela de arquivo antigo.
 
 PARTE 1 - ATUALIZAR
@@ -51,14 +51,11 @@ PARTE 2 - SÓ OLHAR
 - Se existir C:\Users\mathe\.claude\skills\sealed-scan\SKILL.md, diga se é igual ao da pasta sealed-arbitrage-scanner\.claude\skills\sealed-scan. Não troque.
 
 PARTE 3 - TESTES (só nas pastas atualizadas)
-1. MYP, em myp-arbitrage-scanner:
-python myp_arbitrage_scanner.py --editions "Perfect Order" --max-products 20 --tcg-source tcgcsv --threshold 30 --min-price 50 --delay 1.5 -o results/teste-perfect-order-DATA.xlsx
-python myp_summary.py results/teste-perfect-order-DATA.xlsx --type daily -o results/teste-perfect-order-DATA.md
+1. MYP, em myp-arbitrage-scanner. Este comando coleta numa pasta só dele e gera a tabela do que gravou ali. "COLETA INCOMPLETA" quer dizer que a tabela, se sair, é parcial: me avise.
+PowerShell (coleta do MYP): try { $pasta = "results/coleta-myp-$(Get-Date -Format 'yyyy-MM-dd_HHmmss')"; New-Item -ItemType Directory $pasta -ErrorAction Stop | Out-Null; "PASTA DO MYP: $pasta"; python myp_arbitrage_scanner.py --editions "Perfect Order" --max-products 20 --tcg-source tcgcsv --threshold 30 --min-price 50 --delay 1.5 -o "$pasta/myp.xlsx"; $cod = $LASTEXITCODE; "Codigo da coleta: $cod"; if ($cod -ne 0) { 'COLETA INCOMPLETA' }; if (Test-Path -LiteralPath "$pasta/myp.xlsx") { python myp_summary.py "$pasta/myp.xlsx" --type daily -o "$pasta/tabela.md"; if ($LASTEXITCODE -ne 0) { throw 'a tabela falhou' } } else { 'SEM COLETA NOVA' } } catch { "COLETA FALHOU: $_" }
 
-2. CardTrader, em card-trader-scanner:
-python cardtrader_scanner.py --sets por --threshold 0.30 --max-consecutive-misses 40 --output outputs/teste-por-DATA.xlsx
-python cardtrader_postprocess.py --input outputs/teste-por-DATA.xlsx --output outputs/teste-por-DATA-relatorio.xlsx
-Se o primeiro sair com código 20 a 23 e tiver criado o arquivo, rode o segundo mesmo assim.
+2. CardTrader, em card-trader-scanner. Também coleta numa pasta só dele; a planilha leva a data e a hora no nome porque o arquivo que permite continuar uma coleta fica numa pasta comum, com esse nome. "COLETA INCOMPLETA" vale como no MYP; com "SEM TABELA", a coleta parou no meio: me avise.
+PowerShell (coleta do CardTrader): try { $nome = "coleta-cardtrader-$(Get-Date -Format 'yyyy-MM-dd_HHmmss')"; $pasta = "outputs/$nome"; New-Item -ItemType Directory $pasta -ErrorAction Stop | Out-Null; "PASTA DO CARDTRADER: $pasta"; python cardtrader_scanner.py --sets por --threshold 0.30 --max-consecutive-misses 40 --output "$pasta/$nome.xlsx"; $cod = $LASTEXITCODE; "Codigo da coleta: $cod"; if ($cod -ne 0) { 'COLETA INCOMPLETA' }; if (-not (Test-Path -LiteralPath "$pasta/$nome.xlsx")) { 'SEM COLETA NOVA' } elseif ($cod -in 0, 20, 21, 22, 23) { python cardtrader_postprocess.py --input "$pasta/$nome.xlsx" --output "$pasta/$nome-relatorio.xlsx"; if ($LASTEXITCODE -ne 0) { throw 'a tabela falhou' } } else { 'SEM TABELA' } } catch { "COLETA FALHOU: $_" }
 
 3. Liga, em liga-pokemon-scanner (abre o Chrome):
 python src/collect_liga_live.py --sets PRE --max-cards 5

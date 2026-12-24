@@ -19,7 +19,6 @@ BLOCO = re.search(r"```text\n(.*?)```", (RAIZ / "docs/registros/colar-no-claude-
                   .read_text(encoding="utf-8"), re.S).group(1)
 PS = shutil.which("powershell") or shutil.which("pwsh")
 precisa_ps = pytest.mark.skipif(not PS, reason="PowerShell ausente")
-DATA = "2026-12-23_1430"
 PYTHON_REAL = f"& '{sys.executable}' @args"
 SLUGS, SLUGS_CONFERIDOS = '{"original": 1}', '{"conferido": 1}'
 
@@ -27,7 +26,7 @@ SLUGS, SLUGS_CONFERIDOS = '{"original": 1}', '{"conferido": 1}'
 def comando(nome: str) -> str:
     m = re.search(rf"^PowerShell \({re.escape(nome)}\): (.+)$", BLOCO, re.M)
     assert m, f"o texto não traz o comando '{nome}'"
-    return m.group(1).replace("DATA", DATA)
+    return m.group(1)
 
 
 def rodar(cmd: str, pasta: Path, python_falso: str = "", antes: str = "", processo: str = "") -> str:
@@ -434,10 +433,115 @@ def test_comc_ja_rodando_impede_a_coleta(tmp_path):
     assert "COLETA FALHOU" in saida and not re.search(r"^RODOU", saida, re.M)
 
 
-def test_cada_resumo_le_o_arquivo_que_a_coleta_dele_gravou():
-    gravados = set(re.findall(r"^python (?:myp_arbitrage|cardtrader)_scanner\.py .*?(?:-o|--output) (\S+)", BLOCO, re.M))
-    lidos_ = re.findall(r"^python (?:myp_summary\.py|cardtrader_postprocess\.py --input) (\S+)", BLOCO, re.M)
-    assert len(gravados) == 2 and set(lidos_) == gravados and all("DATA" in g for g in gravados)
+# --- MYP e CardTrader: refazer a coleta não perde a retomada ------------------
+
+# mesma regra dos scanners: o MYP guarda a retomada ao lado da planilha e a apaga quando termina;
+# o CardTrader guarda numa pasta comum, com o NOME da planilha, e tira do lugar a de mesmo nome
+MYP = """
+import os, pathlib, sys
+saida = sys.argv[sys.argv.index("-o") + 1]
+print("SCAN", saida)
+retomada = pathlib.Path(saida + ".resume.json")
+retomada.parent.mkdir(parents=True, exist_ok=True)
+retomada.write_text(os.environ["VEZ"])
+if os.environ["CODIGO"] == "0":
+    retomada.unlink()
+if "PLANILHA" in os.environ:
+    pathlib.Path(saida).write_text(os.environ["VEZ"])
+sys.exit(int(os.environ["CODIGO"]))
+"""
+CARDTRADER = """
+import os, pathlib, sys
+saida = pathlib.Path(sys.argv[sys.argv.index("--output") + 1])
+print("SCAN", saida.as_posix())
+retomada = pathlib.Path("estado", saida.name + ".checkpoint.jsonl")
+retomada.parent.mkdir(exist_ok=True)
+if retomada.exists():
+    os.replace(retomada, str(retomada) + ".prev")
+retomada.write_text(os.environ["VEZ"])
+if "PLANILHA" in os.environ:
+    saida.parent.mkdir(parents=True, exist_ok=True)
+    saida.write_text(os.environ["VEZ"])
+sys.exit(int(os.environ["CODIGO"]))
+"""
+RESUMO = """
+import pathlib, sys
+entrada = sys.argv[sys.argv.index("--input") + 1] if "--input" in sys.argv else sys.argv[1]
+print("RESUMO:", entrada, pathlib.Path(entrada).read_text())
+"""
+LOJAS = {"MYP": ("1. MYP", "myp_arbitrage_scanner.py", MYP, "myp_summary.py"),
+         "CardTrader": ("2. CardTrader", "cardtrader_scanner.py", CARDTRADER, "cardtrader_postprocess.py")}
+duas_lojas = pytest.mark.parametrize("loja", list(LOJAS))
+
+
+def coletar(tmp_path, monkeypatch, loja, vez, codigo=0, planilha=True, segundo="00"):
+    """Roda todos os comandos do teste daquela loja, como o texto manda, com scanners de mentira."""
+    titulo, scanner, corpo, resumo = LOJAS[loja]
+    escrever(tmp_path / scanner, corpo)
+    escrever(tmp_path / resumo, RESUMO)
+    monkeypatch.setenv("VEZ", vez)
+    monkeypatch.setenv("CODIGO", str(codigo))
+    if planilha:
+        monkeypatch.setenv("PLANILHA", "1")
+    else:
+        monkeypatch.delenv("PLANILHA", raising=False)
+    trecho = BLOCO.split(f"\n{titulo}", 1)[1].split("\n\n", 1)[0]
+    cmds = re.findall(r"^(?:PowerShell \([^)]*\): )?((?:try|python) .+)$", trecho, re.M)
+    assert cmds
+    return rodar("\n".join(cmds), tmp_path, PYTHON_REAL,
+                 antes=f"function Get-Date {{ '2026-12-23_1430{segundo}' }}; ")
+
+
+def arquivos(tmp_path):
+    return {p.relative_to(tmp_path).as_posix(): p.read_text() for p in tmp_path.rglob("*")
+            if p.is_file() and p.suffix != ".py"}
+
+
+@precisa_ps
+@duas_lojas
+@pytest.mark.parametrize("segundo", ["00", "01"])
+def test_refazer_a_coleta_nao_mexe_na_retomada_da_interrompida(tmp_path, monkeypatch, loja, segundo):
+    coletar(tmp_path, monkeypatch, loja, "interrompida", codigo=2)
+    antes = arquivos(tmp_path)
+    assert any(re.search(r"\.(resume\.json|checkpoint\.jsonl)$", a) for a in antes)
+    saida = coletar(tmp_path, monkeypatch, loja, "refeita", segundo=segundo)
+    depois = arquivos(tmp_path)
+    assert {a: depois.get(a) for a in antes} == antes
+    if segundo == "00":      # mesma pasta: nem começa
+        assert "COLETA FALHOU" in saida and "SCAN" not in saida and depois == antes
+    else:
+        assert "refeita" in depois.values()
+
+
+@precisa_ps
+@duas_lojas
+def test_resumo_le_a_planilha_que_a_propria_coleta_gravou(tmp_path, monkeypatch, loja):
+    saida = coletar(tmp_path, monkeypatch, loja, "nova")
+    gravada, = re.findall(r"^SCAN (\S+)", saida, re.M)
+    assert resumos(saida) == [f"{gravada} nova"] and "COLETA INCOMPLETA" not in saida
+    assert f"PASTA DO {loja.upper()}: {gravada.rsplit('/', 1)[0]}" in saida
+
+
+@precisa_ps
+@duas_lojas
+def test_sem_planilha_nova_nao_ha_resumo(tmp_path, monkeypatch, loja):
+    coletar(tmp_path, monkeypatch, loja, "velha")
+    saida = coletar(tmp_path, monkeypatch, loja, "nova", codigo=1, planilha=False, segundo="01")
+    assert "COLETA INCOMPLETA" in saida and "SEM COLETA NOVA" in saida and not resumos(saida)
+
+
+@precisa_ps
+@pytest.mark.parametrize("loja, codigo, tem_resumo", [
+    ("MYP", 2, True),              # parcial: o próprio resumo do MYP avisa no topo
+    ("CardTrader", 20, True), ("CardTrader", 23, True),
+    ("CardTrader", 130, False), ("CardTrader", 1, False),      # parou no meio
+])
+def test_coleta_incompleta_e_avisada(tmp_path, monkeypatch, loja, codigo, tem_resumo):
+    saida = coletar(tmp_path, monkeypatch, loja, "nova", codigo=codigo)
+    assert "COLETA INCOMPLETA" in saida and bool(resumos(saida)) is tem_resumo
+
+
+def test_o_resumo_do_ebay_le_o_que_a_coleta_imprimiu():
     # o do eBay vem do que a própria coleta imprimiu
     assert re.findall(r"^python ebay_summary\.py (\S+)", BLOCO, re.M) == ["ARQUIVO_JSON"]
     assert 'ARQUIVO_JSON é o caminho que esta coleta imprimir em "Artefato JSON"' in BLOCO
