@@ -20,6 +20,7 @@ BLOCO = re.search(r"```text\n(.*?)```", (RAIZ / "docs/registros/colar-no-claude-
 PS = shutil.which("powershell") or shutil.which("pwsh")
 precisa_ps = pytest.mark.skipif(not PS, reason="PowerShell ausente")
 DATA = "2026-12-23_1430"
+PYTHON_REAL = f"& '{sys.executable}' @args"
 SLUGS, SLUGS_CONFERIDOS = '{"original": 1}', '{"conferido": 1}'
 
 
@@ -179,105 +180,72 @@ def test_sem_hash_nada_e_dado_como_conferido(tmp_path, sem_hash):
     assert lidos(tmp_path / "data") == dict.fromkeys(DADOS, "local")
     escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS)
     saida = rodar(comando("conferir sets"), tmp_path, "'RODOU'", antes=sem_hash)
-    assert "LISTA RESTAURADA" not in saida and "CONFERENCIA FALHOU" in saida
+    assert "LISTA IGUAL" not in saida and "CONFERENCIA FALHOU" in saida
     assert not re.search(r"^RODOU", saida, re.M)
 
 
 # --- lista de sets da COMC --------------------------------------------------
 
+LISTA = "comc_scanner/comc_set_slugs.json"
+LIGACAO = """
+import json, pathlib, sys
+
+class Scanner:
+    def validate_slugs(self, revalidate=False, catalog_path=None):
+        path = catalog_path or pathlib.Path(__file__).with_name("comc_set_slugs.json")
+        print("LI", path.read_text(encoding="utf-8"))
+        %s
+        path.write_text('{"conferido": 1}', encoding="utf-8")
+
+def main():
+    assert sys.argv[1:] == ["validate-slugs"]
+    Scanner().validate_slugs(revalidate=False)
+"""
+
+
+def lista_comc(tmp_path, durante="pass"):
+    """Scanner de mentira com a ligação do verdadeiro: main -> Scanner().validate_slugs(catalog_path=None)."""
+    escrever(tmp_path / "comc_scanner/__init__.py", "")
+    escrever(tmp_path / "comc_scanner/__main__.py", LIGACAO % durante)
+    (tmp_path / "results").mkdir(exist_ok=True)
+    return escrever(tmp_path / LISTA, SLUGS)
+
+
 @precisa_ps
-@pytest.mark.parametrize("fim", ["", "throw 'falhou no meio'", "cmd /c exit 1"])
-def test_lista_da_comc_volta_mesmo_se_o_teste_falhar(tmp_path, fim):
-    orig = escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS)
-    (tmp_path / "results").mkdir()
-    falso = f"[IO.File]::WriteAllText('comc_scanner\\comc_set_slugs.json', '{SLUGS_CONFERIDOS}'); {fim}"
-    saida = rodar(comando("conferir sets"), tmp_path, falso)
+@pytest.mark.parametrize("durante, codigo", [("pass", 0), ("raise RuntimeError('no meio')", 1), ("sys.exit(3)", 3)])
+def test_conferencia_da_comc_so_grava_na_copia(tmp_path, durante, codigo):
+    orig = lista_comc(tmp_path, durante)
+    saida = rodar(comando("conferir sets"), tmp_path, PYTHON_REAL)
+    assert "LI " + SLUGS in saida and f"Codigo da conferencia: {codigo}" in saida and "LISTA IGUAL" in saida
     assert orig.read_text(encoding="utf-8") == SLUGS
-    assert "LISTA RESTAURADA" in saida
-    conferidos = list((tmp_path / "results").glob("slugs-conferidos-*.json"))
-    assert [c.read_text(encoding="utf-8") for c in conferidos] == [SLUGS_CONFERIDOS]
+    copia, = (tmp_path / "results").glob("conferencia-comc-*/sets.json")
+    assert copia.read_text(encoding="utf-8") == (SLUGS if codigo else SLUGS_CONFERIDOS)
 
 
 @precisa_ps
-def test_sem_copia_da_lista_a_conferencia_nem_comeca(tmp_path):
-    escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS)  # falta a pasta results
-    saida = rodar(comando("conferir sets"), tmp_path, "'RODOU'")
-    assert not re.search(r"^RODOU", saida, re.M) and "CONFERENCIA FALHOU" in saida
-
-
-GIT_DIFF = ("function git { $global:LASTEXITCODE = [int]((Get-Content -Raw comc_scanner\\comc_set_slugs.json)"
-            " -ne '%s') }; " % SLUGS)
+def test_alteracao_local_na_lista_da_comc_nunca_e_sobrescrita(tmp_path):
+    """Alguém muda a lista durante a conferência: o comando avisa e não grava por cima."""
+    orig = lista_comc(tmp_path, "pathlib.Path(__file__).with_name('comc_set_slugs.json').write_text('{\"local\": 1}')")
+    saida = rodar(comando("conferir sets"), tmp_path, PYTHON_REAL)
+    assert "LISTA MUDOU" in saida and "LISTA IGUAL" not in saida
+    assert orig.read_text(encoding="utf-8") == '{"local": 1}'
 
 
 @precisa_ps
-def test_lista_da_comc_volta_depois_de_interrupcao(tmp_path):
-    """Processo morto não passa pelo finally: o segundo comando restaura a cópia DESTA rodada."""
-    orig = escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS_CONFERIDOS)
-    escrever(tmp_path / f"results/slugs-antes-{DATA}.json", SLUGS)
-    escrever(tmp_path / "results/slugs-antes-2027-01-01_100000.json", '{"relogio adiantado": 1}')
-    assert "LISTA IGUAL" in rodar(comando("garantir lista"), tmp_path, antes=GIT_DIFF)
+@pytest.mark.parametrize("falha", ["sem results", "copia", "pasta repetida"])
+def test_sem_copia_da_lista_a_conferencia_nem_comeca(tmp_path, falha):
+    orig = lista_comc(tmp_path)
+    antes = "function Get-Date { '2026-12-23_143000' }; "
+    if falha == "sem results":
+        (tmp_path / "results").rmdir()
+        (tmp_path / "results").write_text("arquivo")
+    elif falha == "copia":
+        antes += "function Copy-Item { [CmdletBinding()] param($Path, $Destination) Write-Error 'sem disco' }; "
+    else:
+        (tmp_path / "results/conferencia-comc-2026-12-23_143000").mkdir()
+    saida = rodar(comando("conferir sets"), tmp_path, PYTHON_REAL, antes=antes)
+    assert "CONFERENCIA FALHOU" in saida and "LI " not in saida
     assert orig.read_text(encoding="utf-8") == SLUGS
-
-
-@precisa_ps
-def test_sem_copia_desta_rodada_nao_restaura_a_de_outra(tmp_path):
-    orig = escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS_CONFERIDOS)
-    escrever(tmp_path / "results/slugs-antes-2026-12-22_1000.json", '{"velha": 1}')
-    assert "LISTA DIFERENTE" in rodar(comando("garantir lista"), tmp_path, antes=GIT_DIFF)
-    assert orig.read_text(encoding="utf-8") == SLUGS_CONFERIDOS
-
-
-GIT_128 = "function git { $global:LASTEXITCODE = 128 }; "
-
-
-@precisa_ps
-@pytest.mark.parametrize("atual", [SLUGS_CONFERIDOS, '{"pela metade', None])
-def test_copia_valida_volta_mesmo_com_erro_do_git(tmp_path, atual):
-    orig = tmp_path / "comc_scanner/comc_set_slugs.json"
-    orig.parent.mkdir()
-    if atual is not None:
-        escrever(orig, atual)
-    escrever(tmp_path / f"results/slugs-antes-{DATA}.json", SLUGS)
-    saida = rodar(comando("garantir lista"), tmp_path, antes=GIT_128)
-    assert "NAO CONFERI A LISTA" in saida and "LISTA IGUAL" not in saida
-    assert orig.exists() and orig.read_text(encoding="utf-8") == SLUGS
-    guardados = [p.read_text(encoding="utf-8") for p in (tmp_path / "results").glob("slugs-interrompidos-*")]
-    assert guardados == ([] if atual is None else [atual])
-
-
-@precisa_ps
-def test_erro_do_git_sem_copia_nao_vira_lista_igual(tmp_path):
-    orig = escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS)
-    saida = rodar(comando("garantir lista"), tmp_path, antes=GIT_128)
-    assert "NAO CONFERI A LISTA" in saida and "LISTA IGUAL" not in saida
-    assert orig.read_text(encoding="utf-8") == SLUGS
-
-
-@precisa_ps
-@pytest.mark.parametrize("falha", [HASH_COM_ERRO, "function Copy-Item { }; "])
-def test_lista_que_nao_voltou_bloqueia_a_coleta(tmp_path, falha):
-    escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS_CONFERIDOS)
-    escrever(tmp_path / f"results/slugs-antes-{DATA}.json", SLUGS)
-    git_diz_igual = "function git { $global:LASTEXITCODE = 0 }; "
-    saida = rodar(comando("garantir lista"), tmp_path, antes=git_diz_igual + falha)
-    assert "NAO CONFERI A LISTA" in saida and "LISTA IGUAL" not in saida
-
-
-@precisa_ps
-def test_conferencia_ainda_rodando_bloqueia_a_coleta(tmp_path):
-    escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS)
-    saida = rodar(comando("garantir lista"), tmp_path, antes=GIT_DIFF,
-                  processo="python -m comc_scanner validate-slugs")
-    assert "NAO CONFERI A LISTA" in saida and "LISTA IGUAL" not in saida
-
-
-@precisa_ps
-def test_conferir_sets_nao_reaproveita_data(tmp_path):
-    escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS)
-    velha = escrever(tmp_path / f"results/slugs-antes-{DATA}.json", '{"velha": 1}')
-    saida = rodar(comando("conferir sets"), tmp_path, "'RODOU'")
-    assert not re.search(r"^RODOU", saida, re.M) and "CONFERENCIA FALHOU" in saida
-    assert velha.read_text(encoding="utf-8") == '{"velha": 1}'
 
 
 # --- trava da rota paga do eBay ----------------------------------------------
@@ -285,7 +253,8 @@ def test_conferir_sets_nao_reaproveita_data(tmp_path):
 @precisa_ps
 @pytest.mark.parametrize("config, livre", [
     ("a: 1\npaid_page_fallback: false\n", True),
-    ("pricing:\n  paid_page_fallback: false  # só com ok\n", True),
+    ("pricing:\n  paid_page_fallback: false  # só com ok\n", False),      # o scanner só lê a chave da raiz
+    ("- paid_page_fallback: false\n", False),
     ("'paid_page_fallback': false\n", True),
     ("paid_page_fallback: true\n", False),
     ("paid_page_fallback: false\npaid_page_fallback: true\n", False),
@@ -333,16 +302,32 @@ def test_ebay_sem_python_nao_usa_a_resposta_anterior(tmp_path):
     assert not re.search(r"^COLETA", saida, re.M) and "NAO RODEI" in saida
 
 
+CHAMA_MAIN = r"""python[\w.]*["']?\s+(?:-\S+\s+)*["']?(?:\S*[\\/])?main\.py"""
+
+
 def test_ebay_so_e_chamado_pelo_comando_com_trava():
     """main.py aparece uma vez como comando, dentro da trava; a 2ª rodada reusa o mesmo comando."""
-    assert BLOCO.count("python main.py") == 1
-    assert "python main.py" in comando("coleta do eBay")
+    assert re.search(CHAMA_MAIN, r".venv\Scripts\python.exe main.py --group 3")
+    assert len(re.findall(CHAMA_MAIN, BLOCO)) == 1
+    assert re.search(CHAMA_MAIN, comando("coleta do eBay"))
     assert 'comando "coleta do eBay"' in BLOCO.split("PARTE 5", 1)[1]
+
+
+@precisa_ps
+def test_ebay_grava_numa_pasta_nova_e_nunca_por_cima(tmp_path):
+    escrever(tmp_path / "config.yaml", "paid_page_fallback: false\n")
+    relogio = "function Get-Date { '2026-12-23_143000' }; "
+    falso = f"if ($args[0] -eq '-c') {{ & '{sys.executable}' @args }} else {{ [Console]::Out.WriteLine('COLETA: ' + ($args -join ' ')) }}"
+    saida = rodar(comando("coleta do eBay"), tmp_path, falso, antes=relogio)
+    pasta = "results/coleta-ebay-2026-12-23_143000"
+    assert f"--out {pasta}/ebay.json --csv {pasta}/ebay.csv" in saida and f"PASTA DO EBAY: {pasta}" in saida
+    velho = escrever(tmp_path / pasta / "ebay.batch.json", "velho")
+    saida = rodar(comando("coleta do eBay"), tmp_path, falso, antes=relogio)
+    assert "COLETA FALHOU" in saida and "COLETA: " not in saida and velho.read_text() == "velho"
 
 
 # --- resumo só da coleta de agora -------------------------------------------
 
-PYTHON_REAL = f"& '{sys.executable}' @args"
 NOVO = "comc_deals_vintage_20261223T120000Z.json"
 
 
@@ -447,6 +432,15 @@ def test_comc_ja_rodando_impede_a_coleta(tmp_path):
     (tmp_path / "results").mkdir()
     saida = rodar(comando("coleta da COMC"), tmp_path, "'RODOU'", processo="python -m comc_scanner scan")
     assert "COLETA FALHOU" in saida and not re.search(r"^RODOU", saida, re.M)
+
+
+def test_cada_resumo_le_o_arquivo_que_a_coleta_dele_gravou():
+    gravados = set(re.findall(r"^python (?:myp_arbitrage|cardtrader)_scanner\.py .*?(?:-o|--output) (\S+)", BLOCO, re.M))
+    lidos_ = re.findall(r"^python (?:myp_summary\.py|cardtrader_postprocess\.py --input) (\S+)", BLOCO, re.M)
+    assert len(gravados) == 2 and set(lidos_) == gravados and all("DATA" in g for g in gravados)
+    # o do eBay vem do que a própria coleta imprimiu
+    assert re.findall(r"^python ebay_summary\.py (\S+)", BLOCO, re.M) == ["ARQUIVO_JSON"]
+    assert 'ARQUIVO_JSON é o caminho que esta coleta imprimir em "Artefato JSON"' in BLOCO
 
 
 def test_nenhum_resumo_le_nome_fixo():
