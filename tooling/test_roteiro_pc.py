@@ -20,6 +20,8 @@ BLOCO = re.search(r"```text\n(.*?)```", (RAIZ / "docs/registros/colar-no-claude-
 PS = shutil.which("powershell") or shutil.which("pwsh")
 precisa_ps = pytest.mark.skipif(not PS, reason="PowerShell ausente")
 PYTHON_REAL = f"& '{sys.executable}' @args"
+# relógio e sorteio parados: a pasta da coleta sai sempre com o mesmo nome
+PARADO = "function Get-Date { '2026-12-23_143000' }; function Get-Random { '7' }; "
 SLUGS, SLUGS_CONFERIDOS = '{"original": 1}', '{"conferido": 1}'
 
 
@@ -98,8 +100,8 @@ def test_copia_dos_selados_guarda_e_depois_restaura(tmp_path):
 
 
 @precisa_ps
-def test_copia_dos_selados_nao_sobrescreve_a_do_mesmo_segundo(tmp_path):
-    relogio = "function Get-Date { '2026-12-23_143000' }; "
+def test_copia_dos_selados_nao_sobrescreve_pasta_que_ja_existe(tmp_path):
+    relogio = PARADO
     selados(tmp_path)
     cmd = comando("guardar cópia e restaurar")
     assert "COPIA OK" in rodar(cmd, tmp_path, antes=relogio)
@@ -109,6 +111,17 @@ def test_copia_dos_selados_nao_sobrescreve_a_do_mesmo_segundo(tmp_path):
     (copia,) = copias(tmp_path)
     assert lidos(copia) == dict.fromkeys(DADOS, "local")
     assert lidos(tmp_path / "data") == dict.fromkeys(DADOS, "segunda")
+
+
+@precisa_ps
+def test_duas_copias_dos_selados_no_mesmo_segundo_ficam_as_duas(tmp_path):
+    selados(tmp_path)
+    for texto in ("local", "segunda"):
+        for nome in DADOS:
+            escrever(tmp_path / "data" / nome, texto)
+        saida = rodar(comando("guardar cópia e restaurar"), tmp_path, antes="function Get-Date { '2026-12-23_143000' }; ")
+        assert "COPIA OK" in saida
+    assert sorted(lidos(c)["set_meta.json"] for c in copias(tmp_path)) == ["local", "segunda"]
 
 
 @precisa_ps
@@ -131,8 +144,9 @@ def test_arquivo_regravado_depois_do_primeiro_hash_nao_e_descartado(tmp_path):
 def test_arquivo_recriado_no_meio_da_troca_fica_e_a_copia_tambem(tmp_path):
     """O scanner recria o 1º arquivo logo depois de ele sair de data: nada é gravado por cima."""
     selados(tmp_path)
-    recria = ("function Move-Item { [CmdletBinding()] param($Path, $Destination) "
-              "Microsoft.PowerShell.Management\\Move-Item $Path $Destination; if ($Path -eq 'data/us_reference.json') "
+    # aceita -Force como o verdadeiro: sem isso, um -Force no roteiro falharia aqui por engano
+    recria = ("function Move-Item { [CmdletBinding()] param($Path, $Destination, [switch]$Force) "
+              "Microsoft.PowerShell.Management\\Move-Item @PSBoundParameters; if ($Path -eq 'data/us_reference.json') "
               "{ [IO.File]::WriteAllText((Join-Path $PWD $Path), 'nova') } }; ")
     saida = rodar(comando("guardar cópia e restaurar"), tmp_path, antes=recria)
     (copia,) = copias(tmp_path)
@@ -146,6 +160,15 @@ def test_arquivo_aberto_por_outro_processo_desfaz_a_troca(tmp_path):
     selados(tmp_path)
     with open(tmp_path / "data/set_meta_onepiece.json", "a", encoding="utf-8"):
         saida = rodar(comando("guardar cópia e restaurar"), tmp_path)
+    assert "COPIA OK" not in saida and "COPIA FALHOU" in saida
+    assert lidos(tmp_path / "data") == dict.fromkeys(DADOS, "local")
+
+
+@precisa_ps
+def test_alteracao_ja_marcada_com_git_add_nao_vira_copia_ok(tmp_path):
+    selados(tmp_path)
+    git(tmp_path, "add", "data")
+    saida = rodar(comando("guardar cópia e restaurar"), tmp_path)
     assert "COPIA OK" not in saida and "COPIA FALHOU" in saida
     assert lidos(tmp_path / "data") == dict.fromkeys(DADOS, "local")
 
@@ -234,17 +257,27 @@ def test_alteracao_local_na_lista_da_comc_nunca_e_sobrescrita(tmp_path):
 @pytest.mark.parametrize("falha", ["sem results", "copia", "pasta repetida"])
 def test_sem_copia_da_lista_a_conferencia_nem_comeca(tmp_path, falha):
     orig = lista_comc(tmp_path)
-    antes = "function Get-Date { '2026-12-23_143000' }; "
+    antes = PARADO
     if falha == "sem results":
         (tmp_path / "results").rmdir()
         (tmp_path / "results").write_text("arquivo")
     elif falha == "copia":
         antes += "function Copy-Item { [CmdletBinding()] param($Path, $Destination) Write-Error 'sem disco' }; "
     else:
-        (tmp_path / "results/conferencia-comc-2026-12-23_143000").mkdir()
+        (tmp_path / "results/conferencia-comc-2026-12-23_143000-7").mkdir()
     saida = rodar(comando("conferir sets"), tmp_path, PYTHON_REAL, antes=antes)
     assert "CONFERENCIA FALHOU" in saida and "LI " not in saida
     assert orig.read_text(encoding="utf-8") == SLUGS
+
+
+def test_as_duas_coletas_da_comc_so_rodam_com_lista_igual():
+    primeira = BLOCO.split("\n6. COMC", 1)[1].split("PowerShell (coleta da COMC)", 1)[0]
+    repetida = re.search(r"^- COMC: .+$", BLOCO.split("PARTE 5", 1)[1], re.M).group(0)
+    assert 'Só rode a coleta se aparecer "LISTA IGUAL"' in primeira
+    assert 'só se a conferência do teste 6 mostrou "LISTA IGUAL"' in repetida
+    for trecho in (primeira, repetida):
+        assert "CONFERENCIA FALHOU" in trecho.replace('"CONFERENCIA FALHOU: $_"', "") and "LISTA MUDOU" in trecho
+    assert "Nos outros casos, siga" not in BLOCO
 
 
 # --- trava da rota paga do eBay ----------------------------------------------
@@ -315,14 +348,23 @@ def test_ebay_so_e_chamado_pelo_comando_com_trava():
 @precisa_ps
 def test_ebay_grava_numa_pasta_nova_e_nunca_por_cima(tmp_path):
     escrever(tmp_path / "config.yaml", "paid_page_fallback: false\n")
-    relogio = "function Get-Date { '2026-12-23_143000' }; "
+    relogio = PARADO
     falso = f"if ($args[0] -eq '-c') {{ & '{sys.executable}' @args }} else {{ [Console]::Out.WriteLine('COLETA: ' + ($args -join ' ')) }}"
     saida = rodar(comando("coleta do eBay"), tmp_path, falso, antes=relogio)
-    pasta = "results/coleta-ebay-2026-12-23_143000"
+    pasta = "results/coleta-ebay-2026-12-23_143000-7"
     assert f"--out {pasta}/ebay.json --csv {pasta}/ebay.csv" in saida and f"PASTA DO EBAY: {pasta}" in saida
     velho = escrever(tmp_path / pasta / "ebay.batch.json", "velho")
     saida = rodar(comando("coleta do eBay"), tmp_path, falso, antes=relogio)
     assert "COLETA FALHOU" in saida and "COLETA: " not in saida and velho.read_text() == "velho"
+
+
+@precisa_ps
+@pytest.mark.parametrize("codigo", [0, 1])
+def test_ebay_mostra_o_codigo_e_avisa_coleta_incompleta(tmp_path, codigo):
+    escrever(tmp_path / "config.yaml", "paid_page_fallback: false\n")
+    falso = f"if ($args[0] -eq '-c') {{ & '{sys.executable}' @args }} else {{ cmd /c \"exit {codigo}\" }}"
+    saida = rodar(comando("coleta do eBay"), tmp_path, falso)
+    assert f"Codigo da coleta: {codigo}" in saida and ("COLETA INCOMPLETA" in saida) is bool(codigo)
 
 
 # --- resumo só da coleta de agora -------------------------------------------
@@ -414,8 +456,8 @@ def test_gravacoes_parciais_da_mesma_coleta_usam_a_ultima(tmp_path):
 @precisa_ps
 def test_pasta_da_coleta_que_ja_existe_nao_e_reaproveitada(tmp_path):
     comc(tmp_path, "pass")
-    escrever(tmp_path / f"results/coleta-comc-2026-12-23_143000/{NOVO}", "velha")
-    saida = rodar(comando("coleta da COMC"), tmp_path, PYTHON_REAL, antes="function Get-Date { '2026-12-23_143000' }; ")
+    escrever(tmp_path / f"results/coleta-comc-2026-12-23_143000-7/{NOVO}", "velha")
+    saida = rodar(comando("coleta da COMC"), tmp_path, PYTHON_REAL, antes=PARADO)
     assert "COLETA FALHOU" in saida and "SCAN" not in saida and not resumos(saida)
 
 
@@ -433,7 +475,7 @@ def test_comc_ja_rodando_impede_a_coleta(tmp_path):
     assert "COLETA FALHOU" in saida and not re.search(r"^RODOU", saida, re.M)
 
 
-# --- MYP e CardTrader: refazer a coleta não perde a retomada ------------------
+# --- MYP, CardTrader e Liga: refazer a coleta não perde a retomada ------------------
 
 # mesma regra dos scanners: o MYP guarda a retomada ao lado da planilha e a apaga quando termina;
 # o CardTrader guarda numa pasta comum, com o NOME da planilha, e tira do lugar a de mesmo nome
@@ -464,21 +506,38 @@ if "PLANILHA" in os.environ:
     saida.write_text(os.environ["VEZ"])
 sys.exit(int(os.environ["CODIGO"]))
 """
+# a Liga tem retomada e ofertas em caminho fixo, gravados por cima, e faz a própria tabela
+LIGA = """
+import argparse, os, pathlib, sys
+p = argparse.ArgumentParser()
+p.add_argument("--sets"); p.add_argument("--max-cards"); p.add_argument("--resume", action="store_true")
+p.add_argument("--csv", type=pathlib.Path, default=pathlib.Path("data/liga_offers.csv"))
+p.add_argument("--state", type=pathlib.Path, default=pathlib.Path("data/liga_live_state.json"))
+a = p.parse_args()
+print("SCAN", a.csv.as_posix())
+a.state.parent.mkdir(exist_ok=True)
+a.state.write_text(os.environ["VEZ"])
+if "PLANILHA" in os.environ:
+    a.csv.write_text(os.environ["VEZ"])
+sys.exit(int(os.environ["CODIGO"]))
+"""
 RESUMO = """
 import pathlib, sys
 entrada = sys.argv[sys.argv.index("--input") + 1] if "--input" in sys.argv else sys.argv[1]
 print("RESUMO:", entrada, pathlib.Path(entrada).read_text())
 """
 LOJAS = {"MYP": ("1. MYP", "myp_arbitrage_scanner.py", MYP, "myp_summary.py"),
-         "CardTrader": ("2. CardTrader", "cardtrader_scanner.py", CARDTRADER, "cardtrader_postprocess.py")}
-duas_lojas = pytest.mark.parametrize("loja", list(LOJAS))
+         "CardTrader": ("2. CardTrader", "cardtrader_scanner.py", CARDTRADER, "cardtrader_postprocess.py"),
+         "Liga": ("3. Liga", "src/collect_liga_live.py", LIGA, None)}
+duas_lojas = pytest.mark.parametrize("loja", ["MYP", "CardTrader"])
 
 
 def coletar(tmp_path, monkeypatch, loja, vez, codigo=0, planilha=True, segundo="00"):
     """Roda todos os comandos do teste daquela loja, como o texto manda, com scanners de mentira."""
     titulo, scanner, corpo, resumo = LOJAS[loja]
     escrever(tmp_path / scanner, corpo)
-    escrever(tmp_path / resumo, RESUMO)
+    if resumo:
+        escrever(tmp_path / resumo, RESUMO)
     monkeypatch.setenv("VEZ", vez)
     monkeypatch.setenv("CODIGO", str(codigo))
     if planilha:
@@ -489,7 +548,7 @@ def coletar(tmp_path, monkeypatch, loja, vez, codigo=0, planilha=True, segundo="
     cmds = re.findall(r"^(?:PowerShell \([^)]*\): )?((?:try|python) .+)$", trecho, re.M)
     assert cmds
     return rodar("\n".join(cmds), tmp_path, PYTHON_REAL,
-                 antes=f"function Get-Date {{ '2026-12-23_1430{segundo}' }}; ")
+                 antes=f"function Get-Date {{ '2026-12-23_1430{segundo}' }}; function Get-Random {{ '7' }}; ")
 
 
 def arquivos(tmp_path):
@@ -498,12 +557,12 @@ def arquivos(tmp_path):
 
 
 @precisa_ps
-@duas_lojas
+@pytest.mark.parametrize("loja", list(LOJAS))
 @pytest.mark.parametrize("segundo", ["00", "01"])
 def test_refazer_a_coleta_nao_mexe_na_retomada_da_interrompida(tmp_path, monkeypatch, loja, segundo):
     coletar(tmp_path, monkeypatch, loja, "interrompida", codigo=2)
     antes = arquivos(tmp_path)
-    assert any(re.search(r"\.(resume\.json|checkpoint\.jsonl)$", a) for a in antes)
+    assert any(re.search(r"(\.resume\.json|\.checkpoint\.jsonl|/estado\.json|/liga_live_state\.json)$", a) for a in antes)
     saida = coletar(tmp_path, monkeypatch, loja, "refeita", segundo=segundo)
     depois = arquivos(tmp_path)
     assert {a: depois.get(a) for a in antes} == antes
@@ -539,6 +598,34 @@ def test_sem_planilha_nova_nao_ha_resumo(tmp_path, monkeypatch, loja):
 def test_coleta_incompleta_e_avisada(tmp_path, monkeypatch, loja, codigo, tem_resumo):
     saida = coletar(tmp_path, monkeypatch, loja, "nova", codigo=codigo)
     assert "COLETA INCOMPLETA" in saida and bool(resumos(saida)) is tem_resumo
+
+
+@precisa_ps
+def test_liga_nao_toca_na_retomada_nem_nas_ofertas_de_uma_coleta_feita_por_fora(tmp_path, monkeypatch):
+    """A coleta grande do dono grava nos caminhos fixos de data; o teste do roteiro não chega lá."""
+    velhos = [escrever(tmp_path / "data" / n, "do dono") for n in ("liga_live_state.json", "liga_offers.csv")]
+    saida = coletar(tmp_path, monkeypatch, "Liga", "nova")
+    assert [v.read_text() for v in velhos] == ["do dono"] * 2
+    pasta = re.search(r"^PASTA DA LIGA: (\S+)", saida, re.M).group(1)
+    assert {p.name: p.read_text() for p in (tmp_path / pasta).iterdir()} == {"estado.json": "nova", "liga_offers.csv": "nova"}
+    assert "Codigo da coleta: 0" in saida and "COLETA INCOMPLETA" not in saida and "SEM COLETA NOVA" not in saida
+
+
+@precisa_ps
+def test_liga_que_falha_e_avisada(tmp_path, monkeypatch):
+    saida = coletar(tmp_path, monkeypatch, "Liga", "nova", codigo=2, planilha=False)
+    assert "Codigo da coleta: 2" in saida and "COLETA INCOMPLETA" in saida and "SEM COLETA NOVA" in saida
+
+
+@precisa_ps
+@pytest.mark.parametrize("nome", re.findall(r"^PowerShell \((coleta [^)]+|conferir sets)\):", BLOCO, re.M))
+def test_duas_coletas_no_mesmo_segundo_usam_pastas_diferentes(tmp_path, nome):
+    escrever(tmp_path / "comc_scanner/comc_set_slugs.json", SLUGS)
+    falso = "if ($args[1] -match 'import yaml') { 'DESLIGADA' }; cmd /c 'exit 0'"
+    relogio = "function Get-Date { '2026-12-23_143000' }; "
+    for _ in range(2):
+        assert "FALHOU" not in rodar(comando(nome), tmp_path, falso, antes=relogio)
+    assert len(list(tmp_path.glob("*/co*-2026-12-23_143000*"))) == 2
 
 
 def test_o_resumo_do_ebay_le_o_que_a_coleta_imprimiu():
